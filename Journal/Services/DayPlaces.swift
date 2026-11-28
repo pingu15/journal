@@ -23,6 +23,10 @@ struct VisitedPlace: Identifiable {
 enum DayPlaces {
     static let radius: CLLocationDistance = 120
     static let minimumSamples = 3
+    /// How far apart, and how far apart in time, two stays one after the other can be and still be
+    /// one stay at a big place (`joined`).
+    private static let joinRadius: CLLocationDistance = 2 * radius
+    private static let joinGap: TimeInterval = 20 * 60
 
     /// Worked out once a day, as the day sheet builds its card on every update; `PlaceTracker` drops a
     /// day when it notes a sample on it.
@@ -76,6 +80,7 @@ enum DayPlaces {
             index += 1
         }
         endRun()
+        stays = joined(stays, samples: samples)
         stays += visitStays(visits, besides: stays, samples: samples, on: day)
         stays.sort { ($0.first ?? .distantPast) < ($1.first ?? .distantPast) }
         stays = timed(stays, by: visits, on: day)
@@ -91,6 +96,35 @@ enum DayPlaces {
         return places.enumerated().map { index, place in
             VisitedPlace(id: index, coordinate: place.location.coordinate, visits: place.visits)
         }
+    }
+
+    /// Joins stays that are one stay at a big place (a mall, a campus, a big park). Indoors, readings
+    /// wander past `radius`, and two strays in a row end a run, so the next run starts there again a few
+    /// minutes later: one afternoon read as a string of short stays. Stays one after the other join when
+    /// they're near each other, a short time apart, and every reading between them stayed near too.
+    private static func joined(_ stays: [Cluster], samples: [LocationSample]) -> [Cluster] {
+        var joined: [Cluster] = []
+        for stay in stays {
+            guard let previous = joined.last, let start = previous.first, let end = previous.last,
+                  let next = stay.first, let last = stay.last,
+                  next.timeIntervalSince(end) <= joinGap,
+                  previous.location.distance(from: stay.location) <= joinRadius,
+                  samples.allSatisfy({ sample in
+                      !(end...next).contains(sample.time)
+                          || sample.location.distance(from: previous.location) <= joinRadius
+                          || sample.location.distance(from: stay.location) <= joinRadius
+                  })
+            else {
+                joined.append(stay)
+                continue
+            }
+            var merged = previous
+            merged.merge(stay)
+            merged.last = last
+            merged.visits = [DateInterval(start: start, end: last)]
+            joined[joined.count - 1] = merged
+        }
+        return joined
     }
 
     /// Stays the samples missed, from iOS's visits: readings that wander more than `radius` while the
