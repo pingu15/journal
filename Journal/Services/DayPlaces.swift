@@ -127,6 +127,12 @@ enum DayPlaces {
         return joined
     }
 
+    /// The last minute of `day`'s interval: a stay that runs into the next day ends at 11:59 PM, not
+    /// 12 AM, which reads as the next day.
+    private static func lastMinute(of dayInterval: DateInterval) -> Date {
+        dayInterval.end.addingTimeInterval(-60)
+    }
+
     /// Stays the samples missed, from iOS's visits: readings that wander more than `radius` while the
     /// user stays put (a walk around a park, a big building) never make a run. A visit counts when iOS
     /// knows both ends (or it's the latest, still open: an older open one is a departure iOS never sent),
@@ -142,7 +148,7 @@ enum DayPlaces {
         for visit in visits.sorted(by: { ($0.arrival ?? .distantPast) < ($1.arrival ?? .distantPast) }) {
             guard let arrival = visit.arrival, visit.departure != nil || arrival == latestArrival else { continue }
             let start = max(arrival, dayInterval.start)
-            let end = min(visit.departure ?? .now, dayInterval.end, .now)
+            let end = min(visit.departure ?? .now, lastMinute(of: dayInterval), .now)
             guard end.timeIntervalSince(start) >= minimum else { continue }
             func overlaps(_ cluster: Cluster) -> Bool {
                 guard let first = cluster.first, let last = cluster.last else { return false }
@@ -167,7 +173,7 @@ enum DayPlaces {
     /// stays on either side.
     private static func timed(_ stays: [Cluster], by visits: [PlaceVisit], on day: Date) -> [Cluster] {
         guard !visits.isEmpty, let dayInterval = Calendar.current.dateInterval(of: .day, for: day) else { return stays }
-        let latest = min(dayInterval.end, .now)
+        let latest = min(lastMinute(of: dayInterval), .now)
         var timed: [Cluster] = []
         for (index, stay) in stays.enumerated() {
             guard let first = stay.first, let last = stay.last else { continue }
