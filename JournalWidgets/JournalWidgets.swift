@@ -371,7 +371,7 @@ struct TodayView: View {
 struct Collage: View {
     let images: [UIImage]
     var emptyText = "No photos yet"
-    private let gap: CGFloat = 3
+    private let gap: CGFloat = 1.5
 
     var body: some View {
         Group {
