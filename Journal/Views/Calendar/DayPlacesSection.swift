@@ -47,11 +47,7 @@ struct DayPlacesSection: View {
         // Here, not on appear, like the photos: the day slides in whole, its map too when the day was
         // drawn ahead.
         let places = DayPlaces.places(on: day)
-        let stays = places
-            .flatMap { place in place.visits.map { (place, $0) } }
-            .sorted { $0.1.start < $1.1.start }
-            .enumerated()
-            .map { Stay(id: $0, place: $1.0, interval: $1.1) }
+        let stays = Self.stays(of: places)
         _places = State(initialValue: places)
         _stays = State(initialValue: stays)
         if let (location, time) = current {
@@ -69,6 +65,35 @@ struct DayPlacesSection: View {
             PlaceNames.cachedName(for: place.coordinate).map { (place.id, $0) }
         }))
         _snapshot = State(initialValue: DayMapSnapshots.cached(of: places))
+    }
+
+    private static func stays(of places: [VisitedPlace]) -> [Stay] {
+        places
+            .flatMap { place in place.visits.map { (place, $0) } }
+            .sorted { $0.1.start < $1.1.start }
+            .enumerated()
+            .map { Stay(id: $0, place: $1.0, interval: $1.1) }
+    }
+
+    /// The day's places again, once names have joined some of its stays (`DayPlaces.lookUpNames`).
+    /// The stay chosen stays chosen: the one it's now part of.
+    private func reload() {
+        let chosen = stays.first { $0.id == selected }?.interval.start
+        let places = DayPlaces.places(on: day)
+        let stays = Self.stays(of: places)
+        withAnimation(.easeOut(duration: 0.2)) {
+            self.places = places
+            self.stays = stays
+            selected = chosen.flatMap { start in stays.first { $0.interval.contains(start) }?.id }
+            names = Dictionary(uniqueKeysWithValues: places.compactMap { place in
+                PlaceNames.cachedName(for: place.coordinate).map { (place.id, $0) }
+            })
+        }
+    }
+
+    /// Redraws the map when the window, the appearance or the places change.
+    private var mapKey: [Double] {
+        [mapWidth, colorScheme == .dark ? 1 : 0] + places.flatMap { [$0.coordinate.latitude, $0.coordinate.longitude] }
     }
 
     private var selectedPlace: VisitedPlace.ID? {
@@ -128,7 +153,7 @@ struct DayPlacesSection: View {
                 DayMapSnapshots.width = width
                 mapWidth = width
             }
-            .task(id: [mapWidth, colorScheme == .dark ? 1 : 0]) {
+            .task(id: mapKey) {
                 DayMapSnapshots.style = colorScheme == .dark ? .dark : .light
                 guard let drawn = await DayMapSnapshots.snapshot(of: places) else { return }
                 if snapshot?.image !== drawn.image {
@@ -136,6 +161,7 @@ struct DayPlacesSection: View {
                 }
             }
             .task(id: day) {
+                if await DayPlaces.lookUpNames(on: day) { reload() }
                 for place in places where names[place.id] == nil {
                     let name = await PlaceNames.name(for: place.coordinate)
                     withAnimation(.easeOut(duration: 0.2)) { names[place.id] = name }

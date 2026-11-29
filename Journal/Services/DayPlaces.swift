@@ -19,7 +19,9 @@ struct VisitedPlace: Identifiable {
 /// Works out a day's places from `PlaceTracker`'s samples: a stay is at least `minimumSamples`
 /// readings in a row within `radius` of each other (ten minutes or more, a reading every five), and
 /// stays close together are the same place. iOS's own visits (`PlaceVisit`) then set when the user
-/// arrived and left, and add the stays whose readings wandered too much to make one.
+/// arrived and left, and add the stays whose readings wandered too much to make one. Stays one after
+/// the other at one big place (a mall) join into one: near each other, or named the same point of
+/// interest by Apple.
 enum DayPlaces {
     static let radius: CLLocationDistance = 120
     static let minimumSamples = 3
@@ -27,6 +29,10 @@ enum DayPlaces {
     /// one stay at a big place (`joined`).
     private static let joinRadius: CLLocationDistance = 2 * radius
     private static let joinGap: TimeInterval = 20 * 60
+    /// How far apart two stays can be and still be one stay when Apple names the same point of
+    /// interest at both (`joinedByName`): a place too big for `joinRadius`, like an airport or a campus.
+    /// Still a limit, so a name two places share doesn't join stays across town.
+    private static let nameJoinRadius: CLLocationDistance = 1000
 
     /// Worked out once a day, as the day sheet builds its card on every update; `PlaceTracker` drops a
     /// day when it notes a sample on it.
@@ -49,8 +55,41 @@ enum DayPlaces {
         cache = [:]
     }
 
+    /// Looks up the point of interest at each of `day`'s stays, which `joinedByName` goes by. True when
+    /// one was new, and `day`'s places have been forgotten so they're worked out again.
+    static func lookUpNames(on day: Date) async -> Bool {
+        let samples = PlaceTracker.samples(on: day).sorted { $0.time < $1.time }
+        var found = false
+        for stay in joined(runs(in: samples), samples: samples) where !PlaceNames.isLookedUp(stay.location.coordinate) {
+            _ = await PlaceNames.name(for: stay.location.coordinate)
+            if PlaceNames.cachedPointOfInterest(for: stay.location.coordinate) != nil { found = true }
+        }
+        if found { forget(day) }
+        return found
+    }
+
     static func places(from samples: [LocationSample], visits: [PlaceVisit], on day: Date) -> [VisitedPlace] {
         let samples = samples.sorted { $0.time < $1.time }
+        var stays = joinedByName(joined(runs(in: samples), samples: samples))
+        stays += visitStays(visits, besides: stays, samples: samples, on: day)
+        stays.sort { ($0.first ?? .distantPast) < ($1.first ?? .distantPast) }
+        stays = timed(stays, by: visits, on: day)
+
+        var places: [Cluster] = []
+        for stay in stays {
+            if let match = places.firstIndex(where: { $0.location.distance(from: stay.location) <= radius }) {
+                places[match].merge(stay)
+            } else {
+                places.append(stay)
+            }
+        }
+        return places.enumerated().map { index, place in
+            VisitedPlace(id: index, coordinate: place.location.coordinate, visits: place.visits)
+        }
+    }
+
+    /// The runs of readings close together, oldest first: `samples` is in order.
+    private static func runs(in samples: [LocationSample]) -> [Cluster] {
         var stays: [Cluster] = []
         var run = Cluster()
 
@@ -80,22 +119,7 @@ enum DayPlaces {
             index += 1
         }
         endRun()
-        stays = joined(stays, samples: samples)
-        stays += visitStays(visits, besides: stays, samples: samples, on: day)
-        stays.sort { ($0.first ?? .distantPast) < ($1.first ?? .distantPast) }
-        stays = timed(stays, by: visits, on: day)
-
-        var places: [Cluster] = []
-        for stay in stays {
-            if let match = places.firstIndex(where: { $0.location.distance(from: stay.location) <= radius }) {
-                places[match].merge(stay)
-            } else {
-                places.append(stay)
-            }
-        }
-        return places.enumerated().map { index, place in
-            VisitedPlace(id: index, coordinate: place.location.coordinate, visits: place.visits)
-        }
+        return stays
     }
 
     /// Joins stays that are one stay at a big place (a mall, a campus, a big park). Indoors, readings
@@ -118,11 +142,29 @@ enum DayPlaces {
                 joined.append(stay)
                 continue
             }
-            var merged = previous
-            merged.merge(stay)
-            merged.last = last
-            merged.visits = [DateInterval(start: start, end: last)]
-            joined[joined.count - 1] = merged
+            joined[joined.count - 1] = previous.joined(with: stay, from: start, to: last)
+        }
+        return joined
+    }
+
+    /// Then joins stays one after the other that Apple names the same point of interest (a mall, an
+    /// airport, a park), when they're a short time apart: a place too big for `joinRadius`. Only a
+    /// point of interest: two stays on the same street, or in the same city, are still two. Names are
+    /// looked up later (`lookUpNames`), so until then this joins nothing.
+    private static func joinedByName(_ stays: [Cluster]) -> [Cluster] {
+        var joined: [Cluster] = []
+        for var stay in stays {
+            stay.pointOfInterest = PlaceNames.cachedPointOfInterest(for: stay.location.coordinate)
+            guard let previous = joined.last, let start = previous.first, let end = previous.last,
+                  let next = stay.first, let last = stay.last,
+                  let name = stay.pointOfInterest, name == previous.pointOfInterest,
+                  next.timeIntervalSince(end) <= joinGap,
+                  previous.location.distance(from: stay.location) <= nameJoinRadius
+            else {
+                joined.append(stay)
+                continue
+            }
+            joined[joined.count - 1] = previous.joined(with: stay, from: start, to: last)
         }
         return joined
     }
@@ -227,6 +269,8 @@ enum DayPlaces {
         var first: Date?
         var last: Date?
         var visits: [DateInterval] = []
+        /// Apple's name for the point of interest here, while stays are joined by name.
+        var pointOfInterest: String?
 
         var location: CLLocation {
             let count = Double(max(count, 1))
@@ -247,14 +291,25 @@ enum DayPlaces {
             longitudes += other.longitudes
             visits += other.visits
         }
+
+        /// This stay and the next one, as one stay from `start` to `end`.
+        func joined(with next: Cluster, from start: Date, to end: Date) -> Cluster {
+            var joined = self
+            joined.merge(next)
+            joined.last = end
+            joined.visits = [DateInterval(start: start, end: end)]
+            return joined
+        }
     }
 }
 
 /// Names for the places on a day — the point of interest, or the street address — looked up once.
 enum PlaceNames {
     private static var names: [String: String] = [:]
+    /// The point of interest at each place looked up, or nil where Apple has none (just an address).
+    private static var pointsOfInterest: [String: String?] = [:]
     /// Lookups under way, shared, so a place asked for twice at once gets one name.
-    private static var lookups: [String: Task<String?, Never>] = [:]
+    private static var lookups: [String: Task<(name: String, pointOfInterest: String?)?, Never>] = [:]
 
     private static func key(_ coordinate: CLLocationCoordinate2D) -> String {
         String(format: "%.4f,%.4f", coordinate.latitude, coordinate.longitude)
@@ -264,25 +319,38 @@ enum PlaceNames {
         names[key(coordinate)]
     }
 
+    static func isLookedUp(_ coordinate: CLLocationCoordinate2D) -> Bool {
+        names[key(coordinate)] != nil
+    }
+
+    /// The point of interest at `coordinate` (a mall, a park), once it's been looked up.
+    static func cachedPointOfInterest(for coordinate: CLLocationCoordinate2D) -> String? {
+        pointsOfInterest[key(coordinate)] ?? nil
+    }
+
     static func name(for coordinate: CLLocationCoordinate2D) async -> String {
         let key = key(coordinate)
         if let name = names[key] { return name }
         let lookup = lookups[key] ?? Task {
             let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
             let placemark = try? await CLGeocoder().reverseGeocodeLocation(location).first
-            return placemark?.areasOfInterest?.first ?? placemark?.name ?? placemark?.locality
+            let pointOfInterest = placemark?.areasOfInterest?.first
+            return (pointOfInterest ?? placemark?.name ?? placemark?.locality).map { ($0, pointOfInterest) }
         }
         lookups[key] = lookup
-        let name = await lookup.value
+        let found = await lookup.value
         lookups[key] = nil
         // Not kept when it fails, so it's tried again next time.
-        guard let name else { return "Unknown Place" }
-        names[key] = name
-        return name
+        guard let found else { return "Unknown Place" }
+        names[key] = found.name
+        pointsOfInterest[key] = found.pointOfInterest
+        return found.name
     }
 
-    /// Looks up a day's names ahead of time, so they're there when it slides in.
+    /// Looks up a day's names ahead of time, so they're there when it slides in: the stays' first, as
+    /// they can join stays into fewer places.
     static func preload(on day: Date) async {
+        _ = await DayPlaces.lookUpNames(on: day)
         for place in DayPlaces.places(on: day) where cachedName(for: place.coordinate) == nil {
             _ = await name(for: place.coordinate)
         }

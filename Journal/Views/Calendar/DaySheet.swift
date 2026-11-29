@@ -116,8 +116,9 @@ struct DaySheet: View {
             for offset in [1, -1] {
                 guard let neighbor = calendar.date(byAdding: .day, value: offset, to: day) else { continue }
                 await PhotoLibrary.preloadThumbnails(on: neighbor, side: AssetThumbnail.side, limit: DayPhotos.shown)
-                await DayMapSnapshots.preload(on: neighbor)
+                // Names first: they can join its stays, which moves its pins.
                 await PlaceNames.preload(on: neighbor)
+                await DayMapSnapshots.preload(on: neighbor)
             }
         }
         .fullScreenCover(item: $openEntry) { entry in
