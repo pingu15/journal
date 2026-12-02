@@ -112,6 +112,28 @@ final class PrivacyShield {
     /// when the cover is wanted again meanwhile.
     private var generation = 0
     private var observers: [NSObjectProtocol] = []
+    private var hasShown = false
+    /// When the logo has finished writing itself in on a fresh launch (`playIntro`), until which
+    /// Face ID waits.
+    private var introEnd: ContinuousClock.Instant?
+
+    /// Waits for the logo to finish writing itself in, if it's doing so.
+    func waitForIntro() async {
+        guard let introEnd else { return }
+        try? await Task.sleep(until: introEnd)
+    }
+
+    /// On a fresh launch, locked: the logo writes itself in, as in onboarding's welcome, before Face
+    /// ID is asked. Not when the app is reopened, where it's already written.
+    private func playIntro() {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        cover.isWritten = false
+        introEnd = .now + .milliseconds(2000)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            withAnimation(.easeInOut(duration: 1.4)) { cover.isWritten = true }
+        }
+    }
 
     /// Covers the app the moment it starts to leave, straight from UIKit. SwiftUI's scene phase (and
     /// so `setVisible`) comes a moment later, and a quick swipe up to the app switcher took its
@@ -151,6 +173,10 @@ final class PrivacyShield {
                 unlockCountWhenShown = lock.unlockCount
                 cover.isOpen = false
             }
+            if !hasShown {
+                hasShown = true
+                if !lock.isUnlocked { playIntro() }
+            }
             window?.layer.removeAllAnimations()
             window?.alpha = 1
             window?.isHidden = false
@@ -161,7 +187,7 @@ final class PrivacyShield {
             let current = generation
             let fade = { [weak self] in
                 guard let self, current == generation else { return }
-                UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseOut, animations: { window.alpha = 0 }) { finished in
+                UIView.animate(withDuration: 0.6, delay: 0, options: .curveEaseInOut, animations: { window.alpha = 0 }) { finished in
                     guard finished, current == self.generation else { return }
                     window.isHidden = true
                     self.cover.isOpen = false
@@ -173,7 +199,7 @@ final class PrivacyShield {
             unlockCountWhenShown = lock.unlockCount
             cover.isOpen = true
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(450))
+                try? await Task.sleep(for: .milliseconds(550))
                 fade()
             }
         }
@@ -200,6 +226,8 @@ final class PrivacyShield {
 @Observable
 private final class LockCoverState {
     var isOpen = false
+    /// False while the logo is about to write itself in (`PrivacyShield.playIntro`).
+    var isWritten = true
 }
 
 /// The app blurred past reading, with a lock over the handwritten logo in the middle, behind Face ID
@@ -221,6 +249,12 @@ private struct LockCover: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: 200)
+                    // Wiped in from the left, as if being written, as in onboarding's welcome.
+                    .mask(alignment: .leading) {
+                        GeometryReader { proxy in
+                            Rectangle().frame(width: state.isWritten ? proxy.size.width : 0)
+                        }
+                    }
             }
             .foregroundStyle(Theme.primaryText)
             // A little see-through, like the blur under it.

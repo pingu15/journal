@@ -182,7 +182,12 @@ struct RootView: View {
                 }
                 if lockEnabled && !lock.isUnlocked && !hasPromptedSinceForeground {
                     hasPromptedSinceForeground = true
-                    Task { await lock.unlock() }
+                    Task {
+                        // On a fresh launch, once the logo has written itself in.
+                        await shield.waitForIntro()
+                        guard !lock.isUnlocked, UIApplication.shared.applicationState == .active else { return }
+                        await lock.unlock()
+                    }
                 }
             default:
                 break
