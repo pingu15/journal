@@ -548,16 +548,19 @@ struct SheetEntryRow: View {
 
     var body: some View {
         Button(action: action) {
-            // Padded as the journal's rows are, with the list's own insets taken out.
+            // The list's own insets taken out, so its highlight fills the row; the same inset on
+            // both sides, as the card's other rows have (the journal's wider trailing inset is for
+            // the screen's edge, and inside a card set the text off to the left).
             EntryRow(entry: entry, dateStyle: dateStyle)
-                .entryRowPadding()
+                .padding(.horizontal, Spacing.m)
+                .padding(.vertical, EntriesView.rowInset)
                 .contentShape(.rect)
         }
         .buttonStyle(TapPressStyle(scale: TapPressStyle.rowScale))
         .listRowInsets(EdgeInsets())
         // The separator runs under the row's content, as in the journal.
         .alignmentGuide(.listRowSeparatorLeading) { _ in Spacing.m }
-        .alignmentGuide(.listRowSeparatorTrailing) { d in d.width - EntriesView.contentInset }
+        .alignmentGuide(.listRowSeparatorTrailing) { d in d.width - Spacing.m }
     }
 }
 
