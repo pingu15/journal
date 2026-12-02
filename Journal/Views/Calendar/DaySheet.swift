@@ -62,7 +62,7 @@ struct DaySheet: View {
             pagedDays(access: access)
             .background(Theme.background)
             // Under the bar rather than in it, so the title stays exactly where every popup's is.
-            // Rows fade out as they pass under it, as in Settings.
+            // Rows pass under a translucent band, as in Settings.
             .topBar {
                 MetaLabel(titleDay.formatted(.dateTime.weekday(.wide)))
                     .frame(maxWidth: .infinity)
