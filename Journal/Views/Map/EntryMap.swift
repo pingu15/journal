@@ -191,6 +191,12 @@ struct EntryMap: UIViewRepresentable {
             }
         }
 
+        /// A group's dot at the middle of its entries: MapKit's own sits on one of them, so zoomed out
+        /// the dot showed that one entry's exact place.
+        func mapView(_ map: MKMapView, clusterAnnotationForMemberAnnotations members: [MKAnnotation]) -> MKClusterAnnotation {
+            EntryGroupAnnotation(memberAnnotations: members)
+        }
+
         /// The location dot does nothing either: it sits under the dots, and it would take their taps.
         func mapView(_ map: MKMapView, didAdd views: [MKAnnotationView]) {
             views.first { $0.annotation is MKUserLocation }?.isEnabled = false
@@ -213,6 +219,30 @@ private final class EntryAnnotation: NSObject, MKAnnotation {
     init(_ pin: EntryPin) {
         self.pin = pin
     }
+}
+
+/// Several entries in one dot, placed at their middle (the mean of their points on the globe, so
+/// groups across the 180th meridian come out right too).
+nonisolated private final class EntryGroupAnnotation: MKClusterAnnotation {
+    private let center: CLLocationCoordinate2D
+
+    override init(memberAnnotations: [MKAnnotation]) {
+        var x = 0.0, y = 0.0, z = 0.0
+        for member in memberAnnotations {
+            let latitude = member.coordinate.latitude * .pi / 180
+            let longitude = member.coordinate.longitude * .pi / 180
+            x += cos(latitude) * cos(longitude)
+            y += cos(latitude) * sin(longitude)
+            z += sin(latitude)
+        }
+        center = CLLocationCoordinate2D(
+            latitude: atan2(z, (x * x + y * y).squareRoot()) * 180 / .pi,
+            longitude: atan2(y, x) * 180 / .pi
+        )
+        super.init(memberAnnotations: memberAnnotations)
+    }
+
+    override var coordinate: CLLocationCoordinate2D { center }
 }
 
 /// A dot's layer, which drops MapKit's animations as groups split and merge: it slides dots between
