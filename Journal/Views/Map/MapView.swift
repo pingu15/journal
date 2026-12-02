@@ -119,11 +119,37 @@ private struct PlaceEntriesSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var openEntry: Entry?
+    /// The area the group covers (`areaName`), once looked up.
+    @State private var area: String?
 
-    /// Their place, or the most common one: a group can span several.
+    /// Their place when they share one; otherwise the area they cover, not one entry's own place.
     private var title: String {
-        let places = Dictionary(grouping: entries.compactMap(\.placeName)) { $0 }
-        return places.max { ($0.value.count, $1.key) < ($1.value.count, $0.key) }?.key ?? "Entries"
+        let places = Set(entries.compactMap(\.placeName))
+        if places.count == 1, let place = places.first { return place }
+        return area ?? ""
+    }
+
+    /// Named at the scale the entries spread over, from their middle: the neighbourhood when they're
+    /// within a few kilometers, the city within fifty, else the state or country.
+    private func areaName() async -> String {
+        let points = entries.compactMap { entry -> CLLocation? in
+            guard let latitude = entry.latitude, let longitude = entry.longitude else { return nil }
+            return CLLocation(latitude: latitude, longitude: longitude)
+        }
+        guard !points.isEmpty else { return "Entries" }
+        let center = CLLocation(
+            latitude: points.map(\.coordinate.latitude).reduce(0, +) / Double(points.count),
+            longitude: points.map(\.coordinate.longitude).reduce(0, +) / Double(points.count)
+        )
+        let spread = points.map { $0.distance(from: center) }.max() ?? 0
+        guard let placemark = await PlaceAddress.lookup(center.coordinate) else { return "Entries" }
+        let name: String?
+        switch spread {
+        case ..<3_000: name = placemark.subLocality ?? placemark.locality
+        case ..<50_000: name = placemark.locality ?? placemark.subAdministrativeArea
+        default: name = placemark.administrativeArea ?? placemark.country
+        }
+        return name ?? placemark.locality ?? placemark.administrativeArea ?? placemark.country ?? "Entries"
     }
 
     /// Every entry was trashed or moved, from the list or the editor, which has closed.
@@ -148,6 +174,7 @@ private struct PlaceEntriesSheet: View {
         .fullScreenCover(item: $openEntry) { entry in
             EntryCover(entry: entry) { show(nil) }
         }
+        .task(id: entries.count) { area = await areaName() }
         .onChange(of: isEmptied) {
             if isEmptied { dismiss() }
         }
