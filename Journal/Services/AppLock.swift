@@ -9,6 +9,8 @@ final class AppLock {
     static let enabledKey = "lockEnabled"
 
     private(set) var isUnlocked = false
+    /// Goes up with every unlock, so the cover can tell an unlock from a look at the app switcher.
+    @ObservationIgnored private(set) var unlockCount = 0
     private(set) var isAuthenticating = false
 
     /// False when the device has no passcode, in which case there's nothing to lock with.
@@ -54,12 +56,14 @@ final class AppLock {
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
             // Passcode was removed after enabling the lock; don't strand the user's entries.
             isUnlocked = true
+            unlockCount += 1
             return true
         }
         do {
             isUnlocked = try await SystemPrompts.shared.during {
                 try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock your journal")
             }
+            if isUnlocked { unlockCount += 1 }
         } catch {
             isUnlocked = false
         }
@@ -101,6 +105,12 @@ final class SystemPrompts {
 /// window above everything else in the scene.
 final class PrivacyShield {
     private var window: UIWindow?
+    private let cover = LockCoverState()
+    /// `AppLock.unlockCount` when the cover went up: a different count as it goes means an unlock.
+    private var unlockCountWhenShown = 0
+    /// Bumped by every show and hide, so a hide that's waiting on the lock's animation is dropped
+    /// when the cover is wanted again meanwhile.
+    private var generation = 0
     private var observers: [NSObjectProtocol] = []
 
     /// Covers the app the moment it starts to leave, straight from UIKit. SwiftUI's scene phase (and
@@ -136,14 +146,35 @@ final class PrivacyShield {
         if visible {
             let window = window ?? makeWindow(lock: lock)
             self.window = window
+            generation += 1
+            if window?.isHidden != false || window?.alpha != 1 || cover.isOpen {
+                unlockCountWhenShown = lock.unlockCount
+                cover.isOpen = false
+            }
             window?.layer.removeAllAnimations()
             window?.alpha = 1
             window?.isHidden = false
             // Drawn now, not on the next pass, which may come after the app switcher's snapshot.
             window?.layoutIfNeeded()
         } else if let window, !window.isHidden {
-            UIView.animate(withDuration: 0.25, animations: { window.alpha = 0 }) { finished in
-                if finished { window.isHidden = true }
+            generation += 1
+            let current = generation
+            let fade = { [weak self] in
+                guard let self, current == generation else { return }
+                UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseOut, animations: { window.alpha = 0 }) { finished in
+                    guard finished, current == self.generation else { return }
+                    window.isHidden = true
+                    self.cover.isOpen = false
+                }
+            }
+            // Just unlocked: the lock opens, then the cover fades. Otherwise (back from a look at the
+            // app switcher) it only fades.
+            guard lock.unlockCount != unlockCountWhenShown else { return fade() }
+            unlockCountWhenShown = lock.unlockCount
+            cover.isOpen = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(450))
+                fade()
             }
         }
     }
@@ -156,7 +187,7 @@ final class PrivacyShield {
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
         window.overrideUserInterfaceStyle = Appearance.current.userInterfaceStyle
-        let host = UIHostingController(rootView: LockCover().environment(lock))
+        let host = UIHostingController(rootView: LockCover(state: cover).environment(lock))
         // Clear, so the blur shows the app beneath.
         host.view.backgroundColor = .clear
         window.backgroundColor = .clear
@@ -165,17 +196,27 @@ final class PrivacyShield {
     }
 }
 
+/// Whether the cover's lock shows open, as it does for a moment after an unlock.
+@Observable
+private final class LockCoverState {
+    var isOpen = false
+}
+
 /// The app blurred past reading, with a lock over the handwritten logo in the middle, behind Face ID
-/// and in the app switcher. A tap asks again after Face ID was cancelled or failed.
+/// and in the app switcher. A tap asks again after Face ID was cancelled or failed. On an unlock the
+/// lock opens before the cover fades.
 private struct LockCover: View {
+    let state: LockCoverState
     @Environment(AppLock.self) private var lock
 
     var body: some View {
         ZStack {
             CoverBlur()
             VStack(spacing: Spacing.l) {
-                Image(systemName: "lock")
+                Image(systemName: state.isOpen ? "lock.open" : "lock")
                     .font(Typography.lockIcon)
+                    .contentTransition(.symbolEffect(.replace))
+                    .animation(.default, value: state.isOpen)
                 Image("Signature")
                     .resizable()
                     .scaledToFit()
