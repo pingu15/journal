@@ -347,7 +347,7 @@ struct LocationPicker: View {
             defer { isLocating = false }
             do {
                 let location = try await LocationService.shared.currentLocation()
-                let name = await LocationService.shared.placeName(for: location) ?? "Current Location"
+                let name = await LocationService.shared.currentPlaceName(for: location) ?? "Current Location"
                 choose(name, at: location.coordinate)
             } catch LocationService.Failure.denied {
                 locationDenied = true

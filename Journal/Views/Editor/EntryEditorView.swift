@@ -332,7 +332,7 @@ struct EntryEditorView: View {
     private func addCurrentPlace() async {
         guard LocationService.shared.isAuthorized, Calendar.current.isDateInToday(entry.createdAt),
               let location = try? await LocationService.shared.currentLocation() else { return }
-        let name = await LocationService.shared.placeName(for: location) ?? "Current Location"
+        let name = await LocationService.shared.currentPlaceName(for: location) ?? "Current Location"
         // Not if the editor has closed, or a place was picked meanwhile.
         guard !Task.isCancelled, entry.placeName == nil else { return }
         entry.setPlace(name: name, coordinate: location.coordinate)

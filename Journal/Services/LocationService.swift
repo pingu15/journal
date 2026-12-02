@@ -29,7 +29,9 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         authorizationStatus = manager.authorizationStatus
         super.init()
         manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        // As close as the phone can tell, for "Current Location": a hundred meters put it a block
+        // or so from where you were.
+        manager.desiredAccuracy = kCLLocationAccuracyBest
     }
 
     var isAuthorized: Bool {
@@ -83,6 +85,19 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     func placeName(for location: CLLocation) async -> String? {
         let placemark = try? await CLGeocoder().reverseGeocodeLocation(location).first
         return placemark?.locality ?? placemark?.name ?? placemark?.administrativeArea
+    }
+
+    /// The most specific name for where you are: the place you're at (a shop, a park), else the
+    /// street address, else the neighbourhood or city.
+    func currentPlaceName(for location: CLLocation) async -> String? {
+        // How far off the fix may be, but not under 25 meters, nor over a fingertip's reach on a
+        // zoomed-in map. At 40 a fix at home named it after a shop a few doors down.
+        let reach = min(Self.maxReach, max(25, location.horizontalAccuracy))
+        if let place = await pointOfInterest(near: location, within: reach) {
+            return place.name
+        }
+        guard let placemark = try? await CLGeocoder().reverseGeocodeLocation(location).first else { return nil }
+        return PlaceAddress.street(placemark) ?? placemark.locality ?? placemark.name ?? placemark.administrativeArea
     }
 
     /// The map's place (a shop, a park, a station) nearest `location` and within `reach` meters: the
@@ -209,7 +224,8 @@ enum PlaceAddress {
         return full(placemark)
     }
 
-    private static func street(_ placemark: CLPlacemark) -> String? {
+    /// "432 Octavia St".
+    static func street(_ placemark: CLPlacemark) -> String? {
         joined([placemark.subThoroughfare, placemark.thoroughfare], separator: " ")
     }
 
