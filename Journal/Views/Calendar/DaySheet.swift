@@ -137,7 +137,8 @@ struct DaySheet: View {
     private var topBand: some View {
         let scrolled = scrolledDays.contains(titleDay)
         return ZStack(alignment: .bottom) {
-            Rectangle().fill(scrolled ? AnyShapeStyle(.bar) : AnyShapeStyle(Theme.background))
+            // The thinnest material: the bar's own read as near solid over the white cards.
+            Rectangle().fill(scrolled ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Theme.background))
             Theme.hairline
                 .frame(height: 1 / displayScale)
                 .opacity(scrolled ? 1 : 0)
@@ -380,8 +381,6 @@ private struct DayPage: View, Equatable {
             onScroll(day, scrolled)
         }
         .listSectionSpacing(Spacing.m)
-        // A gap below the sheet's bar before the first label.
-        .contentMargins(.top, Spacing.m, for: .scrollContent)
         // The app's edge inset, not the list's own, which inside the sideways pages came out thinner
         // on some phones, the sections nearly reaching the screen's edges.
         .contentMargins(.horizontal, Spacing.content, for: .scrollContent)
