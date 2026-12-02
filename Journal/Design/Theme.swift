@@ -61,6 +61,9 @@ enum UITheme {
 enum Theme {
     static let background = Color(uiColor: UITheme.background)
     static let primaryText = Color(uiColor: UITheme.primaryText)
+    /// The selected tab's icon: black in light mode, as the tab bar's glass lightens ink to grey there
+    /// (the other icons are the system's black).
+    static let selectedTab = Color(light: 0x000000, dark: Palette.paper)
     static let secondaryText = Color(uiColor: UITheme.secondaryText)
     static var accent: Color { Color(uiColor: UITheme.accent) }
     static let onAccent = Color.white

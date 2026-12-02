@@ -65,25 +65,31 @@ struct RootView: View {
             // Icons only (their names are for VoiceOver), each scaled to look the same size (`TabLabel`).
             Tab(value: .journal) {
                 EntriesView()
+                    .tint(Theme.primaryText)
             } label: {
                 TabLabel(name: "Journal", symbol: "book.closed", optical: 0.94)
             }
             Tab(value: .calendar) {
                 CalendarView()
+                    .tint(Theme.primaryText)
             } label: {
                 TabLabel(name: "Calendar", symbol: "calendar")
             }
             Tab(value: .media) {
                 MediaView()
+                    .tint(Theme.primaryText)
             } label: {
                 TabLabel(name: "Media", symbol: "photo.on.rectangle", optical: 1.04)
             }
             Tab(value: .map) {
                 MapView()
+                    .tint(Theme.primaryText)
             } label: {
                 TabLabel(name: "Map", symbol: "map")
             }
         }
+        // For the selected icon only: each tab's content keeps the app's tint, above.
+        .tint(Theme.selectedTab)
     }
 
     var body: some View {
