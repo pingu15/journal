@@ -153,7 +153,11 @@ struct CalendarView: View {
 
     private func showThisMonth() {
         let top = layout(width: width).top(Self.weeks.index(of: .now))
-        withAnimation(.snappy) { position.scrollTo(y: top) }
+        withAnimation(.snappy) {
+            position.scrollTo(y: top)
+            // The outline back on today too, from whichever day the sheet last showed.
+            outlinedDay = nil
+        }
     }
 
     // MARK: - Data
