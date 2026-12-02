@@ -411,10 +411,11 @@ private struct SectionLabel: View {
     let text: String
     let isFirst: Bool
     /// Reports the label's top on screen as it scrolls (no coordinate space reaches into a list's
-    /// rows from the list: a named one doesn't, and `.scrollView` is the screen's).
-    let onTopChange: (CGFloat) -> Void
+    /// rows from the list: a named one doesn't, and `.scrollView` is the screen's), and nil once
+    /// its row has left the screen.
+    let onTopChange: (CGFloat?) -> Void
 
-    init(_ text: String, isFirst: Bool, onTopChange: @escaping (CGFloat) -> Void) {
+    init(_ text: String, isFirst: Bool, onTopChange: @escaping (CGFloat?) -> Void) {
         self.text = text
         self.isFirst = isFirst
         self.onTopChange = onTopChange
@@ -427,6 +428,7 @@ private struct SectionLabel: View {
             } action: { top in
                 onTopChange(top)
             }
+            .onDisappear { onTopChange(nil) }
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
@@ -517,6 +519,7 @@ private extension View {
             .overlay {
                 // Clipped to the list, so a label pushed up out of it doesn't show above the card.
                 Color.clear
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { tops.listHeight = $0 }
                     .overlay(alignment: .top) {
                         VStack(spacing: 0) {
                             PinnedSectionLabel(sections: sections, labelTops: tops)
@@ -565,9 +568,19 @@ private final class LabelTops {
     /// The list's top on screen. It moves with the card, whose movement rows don't report, so a
     /// label's place is worked out when it's reported, not from its last place on screen later.
     @ObservationIgnored var listTop: CGFloat = 0
+    @ObservationIgnored var listHeight: CGFloat = 0
 
-    func report(_ top: CGFloat, for id: Date) {
-        tops[id] = top - listTop
+    /// A label's top on screen, or nil once its row has left the screen. A fast swipe can carry a
+    /// row off the top between two reports, its last one still below the pinned place; kept, the
+    /// label never pinned and none showed until a swipe back brought the row in again. So a row
+    /// gone from the top half counts as scrolled past, one gone from the bottom half as not yet
+    /// arrived.
+    func report(_ top: CGFloat?, for id: Date) {
+        if let top {
+            tops[id] = top - listTop
+        } else if let last = tops[id] {
+            tops[id] = last < listHeight / 2 ? -.greatestFiniteMagnitude : .infinity
+        }
     }
 }
 
