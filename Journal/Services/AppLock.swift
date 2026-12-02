@@ -79,14 +79,16 @@ final class SystemPrompts {
     func during<T>(_ work: () async throws -> T) async rethrows -> T {
         activeCount += 1
         // The prompt's result arrives before the app is active again (Face ID's checkmark stays up a
-        // moment); hold on until it is, or the shield shows for that moment.
+        // moment); hold on until it is, or the shield shows for that moment. Then a while longer: the
+        // permission prompts (Photos, Calendar) answer while the app is still active, and only as
+        // their alert goes away does iOS make the app inactive for a moment.
         defer {
             Task { @MainActor in
                 let deadline = ContinuousClock.now + .seconds(3)
                 while UIApplication.shared.applicationState != .active, ContinuousClock.now < deadline {
                     try? await Task.sleep(for: .milliseconds(50))
                 }
-                try? await Task.sleep(for: .milliseconds(150))
+                try? await Task.sleep(for: .seconds(1))
                 activeCount -= 1
             }
         }
@@ -119,6 +121,15 @@ final class PrivacyShield {
         for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil, using: cover))
         }
+        // Back, still unlocked: uncovered. The cover above comes straight from UIKit, but it's taken
+        // away by the scene phase, which a moment's trip to inactive may never change.
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if lock.isUnlocked { self?.setVisible(false, lock: lock) }
+            }
+        })
     }
 
     func setVisible(_ visible: Bool, lock: AppLock) {
