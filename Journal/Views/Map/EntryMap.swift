@@ -56,9 +56,9 @@ struct EntryMap: UIViewRepresentable {
         context.coordinator.update(map, with: pins)
         if accent != context.coordinator.accent {
             context.coordinator.accent = accent
-            for case let dot as EntryDotView in map.annotations.compactMap(map.view(for:)) {
-                dot.backgroundColor = UITheme.accent
-            }
+            // Every dot view, not `map.annotations`' views: those leave out the groups' dots, which
+            // kept the old color until they were next drawn.
+            Coordinator.recolorDots(in: map)
         }
         if recenterCount != context.coordinator.recenterCount {
             context.coordinator.recenterCount = recenterCount
@@ -155,6 +155,17 @@ struct EntryMap: UIViewRepresentable {
             if let dot = hit, let annotation = dot.annotation {
                 dot.pulse()
                 open(annotation)
+            }
+        }
+
+        /// Every dot in the map, groups' too, in the current accent.
+        static func recolorDots(in view: UIView) {
+            for subview in view.subviews {
+                if let dot = subview as? EntryDotView {
+                    dot.backgroundColor = UITheme.accent
+                } else {
+                    recolorDots(in: subview)
+                }
             }
         }
 
