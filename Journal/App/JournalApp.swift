@@ -131,8 +131,10 @@ struct RootView: View {
         }
         .onAppear { shield.watch(lock: lock) }
         // The widgets' links: the day sheet on a day (today unless one is named), or a blank entry.
+        // Not during onboarding (widgets restored onto a new device, say): the link would open
+        // behind it and be waiting once it's done.
         .onOpenURL { url in
-            guard url.scheme == WidgetSnapshot.newEntryURL.scheme else { return }
+            guard url.scheme == WidgetSnapshot.newEntryURL.scheme, !showsOnboarding else { return }
             if url.host() == WidgetSnapshot.dayHost {
                 router.openDay(WidgetSnapshot.day(from: url) ?? .now)
                 return
