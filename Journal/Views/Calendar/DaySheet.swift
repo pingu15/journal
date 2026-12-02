@@ -33,10 +33,13 @@ struct DaySheet: View {
     @State private var startedEntry: PersistentIdentifier?
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.displayScale) private var displayScale
     @AppStorage(PlaceTracker.enabledKey) private var tracking = false
     /// Where the weekday and the arrows (as the bar places them, level with the title) sit, so the
     /// arrows can be centered on the date and weekday together.
     @State private var weekdayMidY: CGFloat = 0
+    /// The days whose list is scrolled from its top, so the band under the bar shows on theirs.
+    @State private var scrolledDays: Set<Date> = []
     /// Where the bar puts the arrows' slots (level with the title), by direction.
     @State private var arrowSlots: [Int: CGRect] = [:]
     private let calendar = Calendar.current
@@ -62,16 +65,17 @@ struct DaySheet: View {
             pagedDays(access: access)
             .background(Theme.background)
             // Under the bar rather than in it, so the title stays exactly where every popup's is.
-            // Rows pass under a translucent band, as in Settings.
             .topBar {
                 MetaLabel(titleDay.formatted(.dateTime.weekday(.wide)))
                     .frame(maxWidth: .infinity)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: { weekdayMidY = $0 }
                     // Right under the title, into the bar's own space below it. The gap to the list
-                    // is the list's (`DayPage`), not the bar's: the bar's soft edge blurred the top
-                    // of the first section's label, which rests right below it.
+                    // is the list's (`DayPage`), not the bar's.
                     .padding(.top, -Spacing.m)
+                    // The band ends this far below it, clear of the arrows, which reach lower.
+                    .padding(.bottom, Spacing.m)
                     .accessibilityHidden(true)
+                    .background { topBand }
             }
             .sheetTitle(titleDay.formatted(.dateTime.month(.wide).day().year()))
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -124,6 +128,22 @@ struct DaySheet: View {
         .fullScreenCover(item: $openEntry) { entry in
             EntryCover(entry: entry, placeIsProvisional: entry.persistentModelID == startedEntry) { show(nil) }
         }
+    }
+
+    /// Behind the title and weekday: the sheet's own background at rest, and once the day's list is
+    /// scrolled, a translucent band ending in a line that its rows pass under, as under Settings'
+    /// bar. Drawn here because iOS's own (the scroll edge effect) follows the pages' sideways scroll
+    /// view, under the bar at all times, not the day's list.
+    private var topBand: some View {
+        let scrolled = scrolledDays.contains(titleDay)
+        return ZStack(alignment: .bottom) {
+            Rectangle().fill(scrolled ? AnyShapeStyle(.bar) : AnyShapeStyle(Theme.background))
+            Theme.hairline
+                .frame(height: 1 / displayScale)
+                .opacity(scrolled ? 1 : 0)
+        }
+        .ignoresSafeArea(edges: .top)
+        .animation(.easeInOut(duration: 0.2), value: scrolled)
     }
 
     /// The arrows, each where the bar puts its slot but moved halfway from the title down to the
@@ -239,6 +259,8 @@ struct DaySheet: View {
             .scrollTargetLayout()
         }
         .scrollTargetBehavior(.paging)
+        // The band under the bar is drawn by the sheet (`topBand`).
+        .hidesTopScrollEdgeEffect()
         .scrollPosition(id: $page)
         .scrollIndicators(.hidden)
         .onScrollPhaseChange { _, phase in
@@ -267,7 +289,10 @@ struct DaySheet: View {
             current: openedFrom.flatMap { entry in entry.location.map { ($0, entry.createdAt) } },
             placeAction: placeAction,
             eventAction: eventAction,
-            open: { show($0) }
+            open: { show($0) },
+            onScroll: { day, scrolled in
+                if scrolled { scrolledDays.insert(day) } else { scrolledDays.remove(day) }
+            }
         )
         .equatable()
     }
@@ -296,6 +321,8 @@ private struct DayPage: View, Equatable {
     let placeAction: DayPlacesSection.Action
     let eventAction: DayEventsSection.Action
     let open: (Entry) -> Void
+    /// Whether the list is scrolled from its top, as it changes.
+    let onScroll: (Date, Bool) -> Void
 
     static func == (lhs: DayPage, rhs: DayPage) -> Bool {
         lhs.day == rhs.day
@@ -349,8 +376,11 @@ private struct DayPage: View, Equatable {
             .listRowBackground(Theme.card)
         }
         .scrollContentBackground(.hidden)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 0.5 } action: { _, scrolled in
+            onScroll(day, scrolled)
+        }
         .listSectionSpacing(Spacing.m)
-        // Clear of the sheet's bar, below its soft edge, so the first label isn't blurred at rest.
+        // A gap below the sheet's bar before the first label.
         .contentMargins(.top, Spacing.m, for: .scrollContent)
         // Everything in it dims while touched, like the app's other buttons.
         .buttonStyle(.borderless)

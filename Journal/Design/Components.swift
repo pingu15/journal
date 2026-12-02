@@ -228,15 +228,15 @@ extension View {
             .background { SheetBackdrop() }
     }
 
-    /// A bar under the navigation bar that content scrolls under, behind a translucent band that
-    /// takes in the bar too, as under Settings' and Insights' bars (iOS 26's hard scroll edge
-    /// effect). Before iOS 26, a plain inset.
+    /// A bar under the navigation bar that content scrolls under, fading out below it as under the
+    /// navigation bar itself (iOS 26's scroll edge effect). Before iOS 26, a plain inset.
     @ViewBuilder
     func topBar<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         let content = content()
         if #available(iOS 26.0, *) {
             safeAreaBar(edge: .top, spacing: 0) { content }
-                .scrollEdgeEffectStyle(.hard, for: .top)
+                // A taller bar would otherwise get the hard edge, which ends in a line.
+                .scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             safeAreaInset(edge: .top, spacing: 0) { content }
         }
