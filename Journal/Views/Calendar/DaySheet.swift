@@ -382,6 +382,9 @@ private struct DayPage: View, Equatable {
         .listSectionSpacing(Spacing.m)
         // A gap below the sheet's bar before the first label.
         .contentMargins(.top, Spacing.m, for: .scrollContent)
+        // The app's edge inset, not the list's own, which inside the sideways pages came out thinner
+        // on some phones, the sections nearly reaching the screen's edges.
+        .contentMargins(.horizontal, Spacing.content, for: .scrollContent)
         // Everything in it dims while touched, like the app's other buttons.
         .buttonStyle(.borderless)
     }
