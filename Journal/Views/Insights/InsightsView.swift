@@ -18,16 +18,11 @@ struct InsightsView: View {
             .background(Theme.background)
             .sheetTitle("Insights")
             .toolbar {
-                // Plain icons: no glass circles behind them on iOS 26.
-                if #available(iOS 26.0, *) {
-                    ToolbarItem(placement: .topBarLeading) { closeButton }
-                        .sharedBackgroundVisibility(.hidden)
-                    ToolbarItem(placement: .topBarTrailing) { shareButton(stats) }
-                        .sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .topBarLeading) { closeButton }
-                    ToolbarItem(placement: .topBarTrailing) { shareButton(stats) }
-                }
+                // Plain icons: no glass circles behind them.
+                ToolbarItem(placement: .topBarLeading) { closeButton }
+                    .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .topBarTrailing) { shareButton(stats) }
+                    .sharedBackgroundVisibility(.hidden)
             }
         }
         .tint(Theme.primaryText)

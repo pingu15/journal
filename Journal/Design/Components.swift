@@ -229,27 +229,16 @@ extension View {
     }
 
     /// A bar under the navigation bar that content scrolls under, fading out below it as under the
-    /// navigation bar itself (iOS 26's scroll edge effect). Before iOS 26, a plain inset.
-    @ViewBuilder
+    /// navigation bar itself (iOS's scroll edge effect).
     func topBar<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        let content = content()
-        if #available(iOS 26.0, *) {
-            safeAreaBar(edge: .top, spacing: 0) { content }
-                // A taller bar would otherwise get the hard edge, which ends in a line.
-                .scrollEdgeEffectStyle(.soft, for: .top)
-        } else {
-            safeAreaInset(edge: .top, spacing: 0) { content }
-        }
+        safeAreaBar(edge: .top, spacing: 0, content: content)
+            // A taller bar would otherwise get the hard edge, which ends in a line.
+            .scrollEdgeEffectStyle(.soft, for: .top)
     }
 
-    /// Content scrolls out at the top edge as is, without iOS 26's soft fade there.
-    @ViewBuilder
+    /// Content scrolls out at the top edge as is, without iOS's soft fade there.
     func hidesTopScrollEdgeEffect() -> some View {
-        if #available(iOS 26.0, *) {
-            scrollEdgeEffectHidden(true, for: .top)
-        } else {
-            self
-        }
+        scrollEdgeEffectHidden(true, for: .top)
     }
 
     /// Places this at the top of the screen, just below the notch, with or without the bar there.
@@ -267,14 +256,9 @@ extension View {
             .foregroundStyle(Theme.onAccent)
     }
 
-    /// Liquid Glass on iOS 26, a material before it — for custom controls that sit in the bar.
-    @ViewBuilder
+    /// Liquid Glass, for custom controls that sit in the bar.
     func glassBackground(in shape: some Shape) -> some View {
-        if #available(iOS 26.0, *) {
-            glassEffect(.regular.interactive(), in: shape)
-        } else {
-            background(.regularMaterial, in: shape)
-        }
+        glassEffect(.regular.interactive(), in: shape)
     }
 }
 

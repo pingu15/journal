@@ -79,31 +79,20 @@ struct DaySheet: View {
             .sheetTitle(titleDay.formatted(.dateTime.month(.wide).day().year()))
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                if #available(iOS 26.0, *) {
-                    // The bar's own glass stays level with the title, so each arrow draws its own and
-                    // moves down with it, centered on the date and weekday together.
-                    // Only their places: the arrows themselves are drawn over the sheet (`dayArrows`).
-                    ToolbarItem(placement: .topBarLeading) {
-                        ArrowSlot { arrowSlots[-1] = $0 }
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                    ToolbarItem(placement: .topBarTrailing) {
-                        ArrowSlot { arrowSlots[1] = $0 }
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Previous Day", systemImage: "chevron.left") { shift(by: -1) }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Next Day", systemImage: "chevron.right") { shift(by: 1) }
-                    }
+                // The bar's own glass stays level with the title, so each arrow draws its own and
+                // moves down with it, centered on the date and weekday together.
+                // Only their places: the arrows themselves are drawn over the sheet (`dayArrows`).
+                ToolbarItem(placement: .topBarLeading) {
+                    ArrowSlot { arrowSlots[-1] = $0 }
                 }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .topBarTrailing) {
+                    ArrowSlot { arrowSlots[1] = $0 }
+                }
+                .sharedBackgroundVisibility(.hidden)
             }
         }
-        .overlay {
-            if #available(iOS 26.0, *) { dayArrows }
-        }
+        .overlay { dayArrows }
         .tint(Theme.primaryText)
         .presentationDetents([.medium, .large])
         // The list scrolls at half height too; the sheet grows only when dragged by its top.
@@ -147,7 +136,6 @@ struct DaySheet: View {
     /// The arrows, each where the bar puts its slot but moved halfway from the title down to the
     /// weekday, centered on both. Drawn over the sheet rather than in the bar: moved down in the bar,
     /// their lower half hung outside it and didn't take taps.
-    @available(iOS 26.0, *)
     private var dayArrows: some View {
         GeometryReader { proxy in
             // Measured in the window, where the sheet's contents are scaled down while it's at half
@@ -257,8 +245,9 @@ struct DaySheet: View {
             .scrollTargetLayout()
         }
         .scrollTargetBehavior(.paging)
-        // Settings' band: shown through the sheet's (`topBand`) once the day's list is scrolled.
-        .modifier(HardTopEdge())
+        // Settings' band, iOS's hard scroll edge: shown through the sheet's (`topBand`) once the day's
+        // list is scrolled.
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .scrollPosition(id: $page)
         .scrollIndicators(.hidden)
         .onScrollPhaseChange { _, phase in
@@ -403,7 +392,6 @@ private struct DayPage: View, Equatable {
 }
 
 /// Holds an arrow's place in the bar and reports where that is, in global coordinates.
-@available(iOS 26.0, *)
 private struct ArrowSlot: View {
     let onChange: (CGRect) -> Void
 
@@ -416,7 +404,6 @@ private struct ArrowSlot: View {
 }
 
 /// One of the day sheet's arrows: a glass circle like the bar's own.
-@available(iOS 26.0, *)
 private struct DayArrow: View {
     let title: String
     let systemImage: String
@@ -615,14 +602,3 @@ private struct AssetThumbnail: View {
     }
 }
 
-/// iOS 26's hard scroll edge effect at the top: a translucent band ending in a line, as under
-/// Settings' bar.
-private struct HardTopEdge: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.scrollEdgeEffectStyle(.hard, for: .top)
-        } else {
-            content
-        }
-    }
-}

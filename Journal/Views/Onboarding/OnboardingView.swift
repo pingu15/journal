@@ -1175,14 +1175,9 @@ private struct OnboardingBackdrop: View {
 }
 
 private extension View {
-    /// On glass (a material before iOS 26), so the backdrop's glow shows through.
-    @ViewBuilder
+    /// On glass, so the backdrop's glow shows through.
     func translucentCard() -> some View {
-        if #available(iOS 26.0, *) {
-            glassEffect(.regular, in: .rect(cornerRadius: Radius.card))
-        } else {
-            background(.ultraThinMaterial, in: .rect(cornerRadius: Radius.card))
-        }
+        glassEffect(.regular, in: .rect(cornerRadius: Radius.card))
     }
 
     func rise(delay: Double = 0, duration: Double = 0.6, distance: CGFloat = 16) -> some View {
