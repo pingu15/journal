@@ -123,15 +123,19 @@ final class PrivacyShield {
         try? await Task.sleep(until: introEnd)
     }
 
-    /// On a fresh launch, locked: the logo writes itself in, as in onboarding's welcome, before Face
-    /// ID is asked. Not when the app is reopened, where it's already written.
+    /// On a fresh launch, locked: as in onboarding's welcome, the logo writes itself in alone at the
+    /// center, then slides down a little as the lock fades in above it, and only then is Face ID
+    /// asked. Not when the app is reopened, where it's all already there.
     private func playIntro() {
         guard !UIAccessibility.isReduceMotionEnabled else { return }
         cover.isWritten = false
-        introEnd = .now + .milliseconds(2000)
+        cover.isLockShown = false
+        introEnd = .now + .milliseconds(2900)
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
             withAnimation(.easeInOut(duration: 1.4)) { cover.isWritten = true }
+            try? await Task.sleep(for: .milliseconds(1700))
+            withAnimation(.smooth(duration: 0.7)) { cover.isLockShown = true }
         }
     }
 
@@ -228,6 +232,9 @@ private final class LockCoverState {
     var isOpen = false
     /// False while the logo is about to write itself in (`PrivacyShield.playIntro`).
     var isWritten = true
+    /// False until the logo has written itself in, on a fresh launch: it stands alone at the center,
+    /// then makes room for the lock.
+    var isLockShown = true
 }
 
 /// The app blurred past reading, with a lock over the handwritten logo in the middle, behind Face ID
@@ -236,6 +243,7 @@ private final class LockCoverState {
 private struct LockCover: View {
     let state: LockCoverState
     @Environment(AppLock.self) private var lock
+    @State private var lockHeight: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -245,6 +253,9 @@ private struct LockCover: View {
                     .font(Typography.lockIcon)
                     .contentTransition(.symbolEffect(.replace))
                     .animation(.default, value: state.isOpen)
+                    .opacity(state.isLockShown ? 1 : 0)
+                    .scaleEffect(state.isLockShown ? 1 : 0.85)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lockHeight = $0 }
                 Image("Signature")
                     .resizable()
                     .scaledToFit()
@@ -256,6 +267,8 @@ private struct LockCover: View {
                         }
                     }
             }
+            // Alone, the logo is at the center: everything raised by half the lock and its gap.
+            .offset(y: state.isLockShown ? 0 : -(lockHeight + Spacing.l) / 2)
             .foregroundStyle(Theme.primaryText)
             // A little see-through, like the blur under it.
             .opacity(0.7)
