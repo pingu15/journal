@@ -49,10 +49,14 @@ struct RootView: View {
     /// after Face ID or a look at the app switcher, which only make it inactive).
     @State private var refreshWidgetsOnOpen = false
 
+    /// The lock is on, and onboarding is done: until then it waits, even when it was turned on in an
+    /// onboarding left unfinished, so onboarding never opens behind Face ID.
+    private var isLockActive: Bool { lockEnabled && !showsOnboarding }
+
     /// Locked, or leaving the app (inactive covers the app switcher) — but not merely because one of
     /// our own permission prompts made the scene inactive.
     private var isShielded: Bool {
-        guard lockEnabled else { return false }
+        guard isLockActive else { return false }
         switch scenePhase {
         case .active: return !lock.isUnlocked
         case .inactive: return !lock.isUnlocked || !SystemPrompts.shared.isPresenting
@@ -136,6 +140,12 @@ struct RootView: View {
             shield.setVisible(shielded, lock: lock)
         }
         .onAppear { shield.watch(lock: lock) }
+        .onChange(of: showsOnboarding, initial: true) { _, shows in
+            shield.isSuspended = shows
+            // Done, with the lock on but not unlocked in this visit (on from an onboarding left
+            // unfinished, or the app left meanwhile): Face ID now.
+            if !shows { promptToUnlock() }
+        }
         // The widgets' links: the day sheet on a day (today unless one is named), or a blank entry.
         // Not during onboarding (widgets restored onto a new device, say): the link would open
         // behind it and be waiting once it's done.
@@ -180,18 +190,22 @@ struct RootView: View {
                     // The coming month's, with whatever was written or deleted since.
                     await OnThisDayScheduler.refresh(in: context)
                 }
-                if lockEnabled && !lock.isUnlocked && !hasPromptedSinceForeground {
-                    hasPromptedSinceForeground = true
-                    Task {
-                        // On a fresh launch, once the logo has written itself in.
-                        await shield.waitForIntro()
-                        guard !lock.isUnlocked, UIApplication.shared.applicationState == .active else { return }
-                        await lock.unlock()
-                    }
-                }
+                if !hasPromptedSinceForeground { promptToUnlock() }
             default:
                 break
             }
+        }
+    }
+
+    /// Face ID, when the lock is on and the app is locked.
+    private func promptToUnlock() {
+        guard isLockActive, !lock.isUnlocked else { return }
+        hasPromptedSinceForeground = true
+        Task {
+            // On a fresh launch, once the logo has written itself in.
+            await shield.waitForIntro()
+            guard !lock.isUnlocked, UIApplication.shared.applicationState == .active else { return }
+            await lock.unlock()
         }
     }
 }

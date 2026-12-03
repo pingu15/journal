@@ -113,6 +113,9 @@ final class PrivacyShield {
     private var generation = 0
     private var observers: [NSObjectProtocol] = []
     private var hasShown = false
+    /// While onboarding shows, the lock waits (it may be on from an onboarding left unfinished):
+    /// the app switcher isn't covered either.
+    var isSuspended = false
     /// When the logo has finished writing itself in on a fresh launch (`playIntro`), until which
     /// Face ID waits.
     private var introEnd: ContinuousClock.Instant?
@@ -147,7 +150,7 @@ final class PrivacyShield {
         if window == nil { window = makeWindow(lock: lock) }
         let cover: (Notification) -> Void = { [weak self] note in
             MainActor.assumeIsolated {
-                guard UserDefaults.standard.bool(forKey: AppLock.enabledKey) else { return }
+                guard UserDefaults.standard.bool(forKey: AppLock.enabledKey), self?.isSuspended == false else { return }
                 // Our own permission prompts make the app inactive too; they leave it uncovered.
                 if note.name == UIApplication.willResignActiveNotification,
                    lock.isUnlocked, SystemPrompts.shared.isPresenting { return }
