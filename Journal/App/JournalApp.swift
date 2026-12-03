@@ -139,7 +139,12 @@ struct RootView: View {
         .onChange(of: isShielded, initial: true) { _, shielded in
             shield.setVisible(shielded, lock: lock)
         }
-        .onAppear { shield.watch(lock: lock) }
+        .onAppear {
+            shield.watch(lock: lock)
+            // A fresh launch with the lock off still opens on the cover, logo only; with it on, the
+            // cover is already up for Face ID. Not over onboarding, which has its own welcome.
+            if !lockEnabled, !showsOnboarding { shield.playSplash(lock: lock) }
+        }
         .onChange(of: showsOnboarding, initial: true) { _, shows in
             shield.isSuspended = shows
             // Done, with the lock on but not unlocked in this visit (on from an onboarding left

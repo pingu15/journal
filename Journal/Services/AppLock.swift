@@ -142,6 +142,51 @@ final class PrivacyShield {
         }
     }
 
+    /// On a fresh launch with the lock off: the same cover, the logo writing itself in alone at the
+    /// center, with no lock, and then it fades away. A tap ends it early.
+    func playSplash(lock: AppLock) {
+        guard !hasShown, let window = window ?? makeWindow(lock: lock) else { return }
+        self.window = window
+        hasShown = true
+        generation += 1
+        let current = generation
+        cover.showsLock = false
+        cover.isOpen = false
+        cover.isLockShown = false
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        cover.isWritten = reduceMotion
+        window.layer.removeAllAnimations()
+        window.alpha = 1
+        window.isHidden = false
+        window.layoutIfNeeded()
+
+        let end = { [weak self] in
+            guard let self, current == generation else { return }
+            cover.skipSplash = nil
+            fadeOut(window, generation: current)
+        }
+        cover.skipSplash = end
+        Task { @MainActor in
+            if !reduceMotion {
+                try? await Task.sleep(for: .milliseconds(400))
+                withAnimation(.easeInOut(duration: 1.4)) { cover.isWritten = true }
+            }
+            // Written, and a moment to be read.
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 900 : 1900))
+            end()
+        }
+    }
+
+    private func fadeOut(_ window: UIWindow, generation current: Int) {
+        UIView.animate(withDuration: 0.6, delay: 0, options: .curveEaseInOut, animations: { window.alpha = 0 }) { [weak self] finished in
+            guard let self, finished, current == generation else { return }
+            window.isHidden = true
+            cover.isOpen = false
+            cover.showsLock = true
+            cover.isLockShown = true
+        }
+    }
+
     /// Covers the app the moment it starts to leave, straight from UIKit. SwiftUI's scene phase (and
     /// so `setVisible`) comes a moment later, and a quick swipe up to the app switcher took its
     /// snapshot before then, uncovered. The window is made now, so it's ready to show at once.
@@ -176,6 +221,13 @@ final class PrivacyShield {
             let window = window ?? makeWindow(lock: lock)
             self.window = window
             generation += 1
+            // Locking (or the app switcher) while the launch splash shows: the lock is back, whole.
+            if !cover.showsLock {
+                cover.skipSplash = nil
+                cover.showsLock = true
+                cover.isLockShown = true
+                cover.isWritten = true
+            }
             if window?.isHidden != false || window?.alpha != 1 || cover.isOpen {
                 unlockCountWhenShown = lock.unlockCount
                 cover.isOpen = false
@@ -194,11 +246,7 @@ final class PrivacyShield {
             let current = generation
             let fade = { [weak self] in
                 guard let self, current == generation else { return }
-                UIView.animate(withDuration: 0.6, delay: 0, options: .curveEaseInOut, animations: { window.alpha = 0 }) { finished in
-                    guard finished, current == self.generation else { return }
-                    window.isHidden = true
-                    self.cover.isOpen = false
-                }
+                fadeOut(window, generation: current)
             }
             // Just unlocked: the lock opens, then the cover fades. Otherwise (back from a look at the
             // app switcher) it only fades.
@@ -238,6 +286,10 @@ private final class LockCoverState {
     /// False until the logo has written itself in, on a fresh launch: it stands alone at the center,
     /// then makes room for the lock.
     var isLockShown = true
+    /// False for the launch splash when the lock is off (`PrivacyShield.playSplash`): only the logo.
+    var showsLock = true
+    /// Ends the launch splash early, on a tap.
+    @ObservationIgnored var skipSplash: (() -> Void)?
 }
 
 /// The app blurred past reading, with a lock over the handwritten logo in the middle, behind Face ID
@@ -261,6 +313,9 @@ private struct LockCover: View {
                     .blur(radius: state.isLockShown ? 0 : 8)
                     .opacity(state.isLockShown ? 1 : 0)
                     .scaleEffect(state.isLockShown ? 1 : 0.94)
+                    // Kept for the layout, so the logo can make room for it, but not drawn in the
+                    // launch splash without the lock.
+                    .opacity(state.showsLock ? 1 : 0)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lockHeight = $0 }
                 Image("Signature")
                     .resizable()
@@ -274,7 +329,7 @@ private struct LockCover: View {
                     }
             }
             // Alone, the logo is at the center: everything raised by half the lock and its gap.
-            .offset(y: state.isLockShown ? 0 : -(lockHeight + Spacing.l) / 2)
+            .offset(y: state.isLockShown && state.showsLock ? 0 : -(lockHeight + Spacing.l) / 2)
             .foregroundStyle(Theme.primaryText)
             // A little see-through, like the blur under it.
             .opacity(0.7)
@@ -283,12 +338,16 @@ private struct LockCover: View {
         .ignoresSafeArea()
         .contentShape(.rect)
         .onTapGesture {
-            Task { await lock.unlock() }
+            if state.showsLock {
+                Task { await lock.unlock() }
+            } else {
+                state.skipSplash?()
+            }
         }
         .accessibilityElement()
-        .accessibilityLabel("Locked")
-        .accessibilityHint("Unlocks with \(lock.biometryName)")
-        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(state.showsLock ? "Locked" : "Today")
+        .accessibilityHint(state.showsLock ? "Unlocks with \(lock.biometryName)" : "")
+        .accessibilityAddTraits(state.showsLock ? .isButton : [])
     }
 }
 
