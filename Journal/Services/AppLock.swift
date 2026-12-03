@@ -138,7 +138,7 @@ final class PrivacyShield {
             try? await Task.sleep(for: .milliseconds(400))
             withAnimation(.easeInOut(duration: 1.4)) { cover.isWritten = true }
             try? await Task.sleep(for: .milliseconds(1700))
-            withAnimation(.smooth(duration: 0.7)) { cover.isLockShown = true }
+            withAnimation(.smooth(duration: 0.8)) { cover.isLockShown = true }
         }
     }
 
@@ -254,10 +254,13 @@ private struct LockCover: View {
             VStack(spacing: Spacing.l) {
                 Image(systemName: state.isOpen ? "lock.open" : "lock")
                     .font(Typography.lockIcon)
-                    .contentTransition(.symbolEffect(.replace))
-                    .animation(.default, value: state.isOpen)
+                    // The shackle lifts out of the same lock, rather than one symbol swapped for another.
+                    .contentTransition(.symbolEffect(.replace.magic(fallback: .downUp.byLayer)))
+                    .animation(.smooth(duration: 0.45), value: state.isOpen)
+                    // Comes into focus as it fades in, rather than popping up from smaller.
+                    .blur(radius: state.isLockShown ? 0 : 8)
                     .opacity(state.isLockShown ? 1 : 0)
-                    .scaleEffect(state.isLockShown ? 1 : 0.85)
+                    .scaleEffect(state.isLockShown ? 1 : 0.94)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lockHeight = $0 }
                 Image("Signature")
                     .resizable()
