@@ -76,6 +76,8 @@ enum Theme {
     /// Fill for delete swipe actions: the app-wide tint (primary text) would make them near-white in
     /// dark mode, hiding their white icon.
     static let destructive = Color.red
+    /// iOS's own green, for onboarding: its switches when on and the check that ends it.
+    static let success = Color.green
     static let hairline = Color(uiColor: UITheme.secondaryText).opacity(0.25)
     static let surface = Color(uiColor: UITheme.surface)
     /// A touched or swiped entry row: a wash of stone in both modes, never sand.

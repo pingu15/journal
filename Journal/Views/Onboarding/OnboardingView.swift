@@ -21,7 +21,8 @@ enum Onboarding {
     }
 }
 
-/// The first-launch introduction, over the tabs: a welcome (the handwritten logo, what the journal
+/// The first-launch introduction, over the tabs, on a page with a soft glow drifting behind its
+/// glass cards (`OnboardingBackdrop`): a welcome (the handwritten logo, what the journal
 /// offers, Get Started), then the journal's name, then its options (places, the daily reminder,
 /// iCloud, the lock), then the journal being prepared, ending
 /// on "You're All Set". Moved through with its buttons only (no swiping): Back at the top beside a line
@@ -40,7 +41,8 @@ struct OnboardingView: View {
     @State private var welcomed = false
     /// The preparing page has finished, and says so: Start Writing can be pressed.
     @State private var ready = false
-    @FocusState private var nameFocused: Bool
+    /// Whether the name field has the keyboard (a UIKit text view, so not a `FocusState`).
+    @State private var nameFocused = false
 
     enum Page: Int, CaseIterable {
         case welcome, name, preferences, preparing
@@ -48,7 +50,7 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            Theme.background.ignoresSafeArea()
+            OnboardingBackdrop()
 
             VStack(spacing: 0) {
                 topBar
@@ -85,9 +87,9 @@ struct OnboardingView: View {
     }
 
     /// A line for each page, filled up to this one, nearly as wide as the page. On the welcome it
-    /// comes in with the promises, once the logo is up; gone while the journal is prepared.
+    /// comes in with the promises, once the logo is up.
     private var topBar: some View {
-        let hidden = page == .preparing || (page == .welcome && !welcomed)
+        let hidden = page == .welcome && !welcomed
         return ProgressLines(count: Page.allCases.count, current: page.rawValue)
             .frame(height: 44)
             .padding(.horizontal, Spacing.page)
@@ -97,9 +99,8 @@ struct OnboardingView: View {
             .animation(.easeInOut(duration: 0.3), value: page)
     }
 
-    /// Continue, with Back under it on the options (its room kept while the journal is prepared, so
-    /// Start Writing lands where Continue was); while the journal is prepared Continue waits out of sight, then rises as
-    /// Start Writing.
+    /// Continue, with Back under it on the options; while the journal is prepared Continue waits out of
+    /// sight, then rises as Start Writing at the bottom.
     private var bottomButton: some View {
         let waiting = (page == .preparing && !ready) || (page == .welcome && !welcomed)
         let blocked = page == .name && enteredName.isEmpty
@@ -118,10 +119,10 @@ struct OnboardingView: View {
             .opacity(blocked ? 0.4 : 1)
             .accessibilityHidden(waiting)
 
-            // Not on the welcome, where Get Started stands alone, nor on the name, so Continue sits
-            // right above the keyboard there.
-            if page != .name && page != .welcome {
-                // Outlined, under the filled Continue.
+            // Only on the options: Get Started and Start Writing stand alone, and on the name Continue
+            // sits right above the keyboard.
+            if canGoBack {
+                // Glass, under the filled Continue.
                 Button {
                     go(to: page.rawValue - 1)
                 } label: {
@@ -130,13 +131,10 @@ struct OnboardingView: View {
                         .foregroundStyle(Theme.primaryText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, Spacing.m - 2)
-                        .overlay(Capsule().strokeBorder(Theme.secondaryText.opacity(0.45), lineWidth: 1))
                         .contentShape(.capsule)
+                        .glassBackground(in: .capsule)
                 }
-                .buttonStyle(.borderless)
-                .opacity(canGoBack ? 1 : 0)
-                .disabled(!canGoBack)
-                .accessibilityHidden(!canGoBack)
+                .buttonStyle(.plain)
                 .transition(.opacity)
             }
         }
@@ -336,7 +334,7 @@ private struct Promise: View {
 /// The journal's name: a title over a field.
 private struct NamePage: View {
     @Binding var draft: String
-    var focused: FocusState<Bool>.Binding
+    @Binding var focused: Bool
     let submit: () -> Void
     @AppStorage(JournalName.storageKey) private var journalName = JournalName.default
 
@@ -368,64 +366,154 @@ private struct NamePage: View {
                 )
                 .rise(delay: 0.05)
 
-                NameField(draft: $draft, focused: focused, submit: submit)
-                    .rise(delay: 0.15)
+                VStack(spacing: Spacing.s) {
+                    NameField(draft: $draft, focused: $focused, submit: submit)
+                        .padding(.horizontal, Spacing.l)
+                        .padding(.vertical, Spacing.l)
+                        .translucentCard()
+
+                    // Under the card, as the name nears the limit. Its room is kept, so the card
+                    // doesn't move when it shows.
+                    Text("\(draft.count)/\(JournalName.maxLength)")
+                        .font(Typography.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, Spacing.s)
+                        .opacity(draft.count > JournalName.maxLength - 10 ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.2), value: draft.count > JournalName.maxLength - 10)
+                        .accessibilityHidden(true)
+                }
+                .rise(delay: 0.15)
             }
             .padding(.horizontal, Spacing.page)
             .padding(.vertical, Spacing.l)
     }
 }
 
-/// The name as typed, large and centered over a single hairline, as on a notebook's title page, with
-/// a count under it as it nears the limit.
+/// The name as typed, large and centered on its card, wrapping onto a second line rather than
+/// scrolling. UIKit's text view rather than a `TextField`, which hyphenated a long word where it
+/// broke, and at the limit showed each extra letter for a moment before taking it away: this one
+/// never takes it in.
 private struct NameField: View {
     @Binding var draft: String
-    var focused: FocusState<Bool>.Binding
+    @Binding var focused: Bool
     let submit: () -> Void
 
     var body: some View {
-        VStack(spacing: Spacing.s + 2) {
-            // Vertical, so a long name wraps rather than scrolling out of sight, and centered text
-            // keeps its trailing spaces (a one-line centered field hides them).
-            TextField(
-                "Journal Name", text: $draft,
-                prompt: Text("Untitled").foregroundStyle(Theme.secondaryText.opacity(0.6)),
-                axis: .vertical
-            )
-            .font(Typography.title)
-            .foregroundStyle(Theme.primaryText)
-            .tint(Theme.primaryText)
-            .multilineTextAlignment(.center)
-            .lineLimit(1...3)
-            // A name: words capitalized, nothing "corrected" into another word.
-            .textInputAutocapitalization(.words)
-            .autocorrectionDisabled()
-            .submitLabel(.continue)
-            .onSubmit(submit)
-            .focused(focused)
-            .onChange(of: draft) { _, name in
-                // Return goes on rather than starting a new line.
-                guard name.contains(where: \.isNewline) else { return }
-                draft = name.filter { !$0.isNewline }
-                submit()
-            }
-            .padding(.bottom, Spacing.s)
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Theme.hairline)
-                    .frame(height: 1)
+        NameTextView(text: $draft, focused: $focused, submit: submit)
+            .overlay {
+                if draft.isEmpty {
+                    Text("Untitled")
+                        .font(Typography.title)
+                        .foregroundStyle(Theme.secondaryText.opacity(0.6))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
             .contentShape(.rect)
-            .onTapGesture { focused.wrappedValue = true }
+            .onTapGesture { focused = true }
+    }
+}
 
-            Text("\(draft.count)/\(JournalName.maxLength)")
-                .font(Typography.caption)
-                .monospacedDigit()
-                .foregroundStyle(Theme.secondaryText)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .opacity(draft.count > JournalName.maxLength - 10 ? 1 : 0)
-                .animation(.easeInOut(duration: 0.2), value: draft.count > JournalName.maxLength - 10)
-                .accessibilityHidden(true)
+private struct NameTextView: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    let submit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.delegate = context.coordinator
+        view.backgroundColor = .clear
+        view.isScrollEnabled = false
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.adjustsFontForContentSizeCategory = true
+        view.textColor = UITheme.primaryText
+        view.tintColor = UITheme.primaryText
+        // A name: words capitalized, nothing "corrected" into another word.
+        view.autocapitalizationType = .words
+        view.autocorrectionType = .no
+        view.spellCheckingType = .no
+        view.returnKeyType = .continue
+        view.accessibilityLabel = "Journal Name"
+        view.typingAttributes = Self.attributes
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.parent = self
+        if view.text != text {
+            view.attributedText = NSAttributedString(string: text, attributes: Self.attributes)
+        }
+        view.typingAttributes = Self.attributes
+        // Asked for or let go from SwiftUI's side (the page arriving, leaving).
+        if focused, !view.isFirstResponder {
+            DispatchQueue.main.async { view.becomeFirstResponder() }
+        } else if !focused, view.isFirstResponder {
+            DispatchQueue.main.async { view.resignFirstResponder() }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? 300
+        let fitted = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: fitted.height)
+    }
+
+    /// Centered, never hyphenated where a long word breaks.
+    static var attributes: [NSAttributedString.Key: Any] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.hyphenationFactor = 0
+        paragraph.usesDefaultHyphenation = false
+        return [
+            .font: UIFont.sans(.title2, bold: true),
+            .foregroundColor: UITheme.primaryText,
+            .paragraphStyle: paragraph,
+        ]
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: NameTextView
+
+        init(_ parent: NameTextView) { self.parent = parent }
+
+        /// Return goes on rather than starting a new line, and nothing past the limit gets in: a
+        /// paste is cut to what fits.
+        func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
+            if replacement.contains(where: \.isNewline) {
+                parent.submit()
+                return false
+            }
+            // Mid-composition (a keyboard that builds characters), leave it to finish.
+            if view.markedTextRange != nil { return true }
+            let current = view.text ?? ""
+            guard let swapped = Range(range, in: current) else { return false }
+            let room = JournalName.maxLength - (current.count - current[swapped].count)
+            if replacement.count <= room { return true }
+            guard room > 0 else { return false }
+            let fitting = String(replacement.prefix(room))
+            view.textStorage.replaceCharacters(in: range, with: NSAttributedString(string: fitting, attributes: NameTextView.attributes))
+            let caret = range.location + (fitting as NSString).length
+            view.selectedRange = NSRange(location: caret, length: 0)
+            textViewDidChange(view)
+            return false
+        }
+
+        func textViewDidChange(_ view: UITextView) {
+            parent.text = view.text
+        }
+
+        func textViewDidBeginEditing(_ view: UITextView) {
+            if !parent.focused { parent.focused = true }
+        }
+
+        func textViewDidEndEditing(_ view: UITextView) {
+            if parent.focused { parent.focused = false }
         }
     }
 }
@@ -433,7 +521,17 @@ private struct NameField: View {
 /// The journal's options, each a card with its switch.
 private struct PreferencesPage: View {
     var body: some View {
-        ScrollView {
+        // Centered in the page, scrolling only if large text can't fit.
+        GeometryReader { proxy in
+            ScrollView {
+                content
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var content: some View {
             VStack(alignment: .leading, spacing: Spacing.l) {
                 PageHeading(title: "Make It Yours", message: "Settings can be changed at any time.")
                     .rise(delay: 0.05)
@@ -447,10 +545,7 @@ private struct PreferencesPage: View {
                 }
             }
             .padding(.horizontal, Spacing.page)
-            .padding(.top, Spacing.m)
-            .padding(.bottom, Spacing.l)
-        }
-        .scrollBounceBehavior(.basedOnSize)
+            .padding(.vertical, Spacing.l)
     }
 }
 
@@ -741,8 +836,11 @@ private struct PreparingPage: View {
 
     private var checklist: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            ForEach(steps.prefix(shown)) { step in
+            // All there from the start, unseen until their turn, so the list holds its full size at
+            // once rather than growing.
+            ForEach(steps) { step in
                 let complete = step.id < done
+                let isShown = step.id < shown
                 HStack(spacing: Spacing.m - 2) {
                     Image(systemName: step.symbol)
                         .font(Typography.body.weight(.medium))
@@ -757,10 +855,15 @@ private struct PreparingPage: View {
                         .animation(.snappy, value: syncedCount)
                 }
                 .animation(.smooth(duration: 0.35), value: complete)
-                .transition(.opacity.combined(with: .offset(y: 10)))
+                .opacity(isShown ? 1 : 0)
+                .offset(y: isShown || reduceMotion ? 0 : 10)
+                .accessibilityHidden(!isShown)
             }
         }
         .frame(maxWidth: 320, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .opacity(steps.isEmpty ? 0 : 1)
+        .animation(.smooth(duration: 0.5), value: steps.isEmpty)
         .accessibilityElement(children: .combine)
     }
 
@@ -885,6 +988,7 @@ private struct IconTile: View {
 
     var body: some View {
         Image(systemName: symbol)
+            .symbolVariant(.fill)
             .font(Typography.smallIcon)
             .foregroundStyle(isOn ? Theme.background : Theme.secondaryText)
             .symbolEffect(.bounce, value: isOn)
@@ -921,7 +1025,7 @@ private struct OptionCard<Extra: View>: View {
                 .accessibilityHidden(true)
                 Toggle(title, isOn: isOn)
                     .labelsHidden()
-                    .tint(Theme.accent)
+                    .tint(Theme.success)
                     .accessibilityHint(message)
             }
             extra
@@ -930,7 +1034,7 @@ private struct OptionCard<Extra: View>: View {
         }
         .padding(Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: .rect(cornerRadius: Radius.card))
+        .translucentCard()
     }
 }
 
@@ -960,7 +1064,7 @@ private struct ProgressLines: View {
 }
 
 /// How far the journal's preparation has got, as a thick ring filling from the top, clockwise, from
-/// empty to full (never spinning, never going back). Once finished, the ring fills into a sand circle,
+/// empty to full (never spinning, never going back). Once finished, the ring fills into a green circle,
 /// a check is drawn on it, and it swells and settles.
 private struct Emblem: View {
     let side: CGFloat
@@ -978,7 +1082,7 @@ private struct Emblem: View {
                 .opacity(finished ? 0 : 1)
             Circle()
                 .trim(from: 0, to: progress)
-                .stroke(Theme.accent, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .stroke(Theme.primaryText, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .frame(width: side, height: side)
                 .animation(.easeInOut(duration: 0.6), value: progress)
@@ -986,11 +1090,11 @@ private struct Emblem: View {
 
             // Done: the ring fills in.
             Circle()
-                .fill(Theme.accent)
+                .fill(Theme.success)
                 .frame(width: side + lineWidth, height: side + lineWidth)
                 .scaleEffect(finished ? 1 : 0.6)
                 .opacity(finished ? 1 : 0)
-                .shadow(color: Theme.accent.opacity(finished ? 0.45 : 0), radius: 24, y: 6)
+                .shadow(color: Theme.success.opacity(finished ? 0.35 : 0), radius: 24, y: 6)
 
             Checkmark()
                 .trim(from: 0, to: finished ? 1 : 0)
@@ -1032,7 +1136,55 @@ private struct Rise: ViewModifier {
     }
 }
 
+/// The onboarding's page: its color, with two soft glows (the accent and stone) drifting slowly
+/// behind, for the glass on it to catch. Still with Reduce Motion.
+private struct OnboardingBackdrop: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var drift = false
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            ZStack {
+                Circle()
+                    .fill(Theme.accent.opacity(colorScheme == .dark ? 0.22 : 0.4))
+                    .frame(width: size.width * 1.1)
+                    .offset(x: size.width * (drift ? -0.25 : -0.05), y: -size.height * (drift ? 0.30 : 0.22))
+                Circle()
+                    .fill(Theme.secondaryText.opacity(colorScheme == .dark ? 0.35 : 0.3))
+                    .frame(width: size.width * 0.9)
+                    .offset(x: size.width * (drift ? 0.3 : 0.15), y: size.height * (drift ? 0.28 : 0.36))
+                Circle()
+                    .fill(Theme.accent.opacity(colorScheme == .dark ? 0.13 : 0.22))
+                    .frame(width: size.width * 0.7)
+                    .offset(x: size.width * (drift ? 0.2 : 0.35), y: -size.height * (drift ? 0.02 : 0.08))
+            }
+            .frame(width: size.width, height: size.height)
+            .blur(radius: 90)
+        }
+        // Solid under the glows: the tabs mustn't show through.
+        .background(Theme.background)
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 9).repeatForever(autoreverses: true)) { drift = true }
+        }
+    }
+}
+
 private extension View {
+    /// On glass (a material before iOS 26), so the backdrop's glow shows through.
+    @ViewBuilder
+    func translucentCard() -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular, in: .rect(cornerRadius: Radius.card))
+        } else {
+            background(.ultraThinMaterial, in: .rect(cornerRadius: Radius.card))
+        }
+    }
+
     func rise(delay: Double = 0, duration: Double = 0.6, distance: CGFloat = 16) -> some View {
         modifier(Rise(delay: delay, duration: duration, distance: distance))
     }
