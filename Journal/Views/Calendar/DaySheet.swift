@@ -33,7 +33,6 @@ struct DaySheet: View {
     @State private var startedEntry: PersistentIdentifier?
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.displayScale) private var displayScale
     @AppStorage(PlaceTracker.enabledKey) private var tracking = false
     /// Where the weekday and the arrows (as the bar places them, level with the title) sit, so the
     /// arrows can be centered on the date and weekday together.
@@ -131,18 +130,16 @@ struct DaySheet: View {
     }
 
     /// Behind the title and weekday: the sheet's own background at rest, and once the day's list is
-    /// scrolled, a translucent band ending in a line that its rows pass under, as under Settings'
-    /// bar. Drawn here because iOS's own (the scroll edge effect) follows the pages' sideways scroll
-    /// view, under the bar at all times, not the day's list.
+    /// scrolled, nothing, so iOS's own band shows through (the pages' hard scroll edge effect, as
+    /// under Settings' bar), blurring the rows passing under it. iOS's shows at all times, since it
+    /// follows the pages' sideways scroll view, not the day's list, so this covers it until then.
+    /// (Materials drawn here blurred what's behind the sheet, not the rows, and read as flat gray.)
     private var topBand: some View {
         let scrolled = scrolledDays.contains(titleDay)
-        return ZStack(alignment: .bottom) {
-            // The thinnest material: the bar's own read as near solid over the white cards.
-            Rectangle().fill(scrolled ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Theme.background))
-            Theme.hairline
-                .frame(height: 1 / displayScale)
-                .opacity(scrolled ? 1 : 0)
-        }
+        return Theme.background
+            .opacity(scrolled ? 0 : 1)
+            // Over the band's line too.
+            .padding(.bottom, -1)
         .ignoresSafeArea(edges: .top)
         .animation(.easeInOut(duration: 0.2), value: scrolled)
     }
@@ -260,8 +257,8 @@ struct DaySheet: View {
             .scrollTargetLayout()
         }
         .scrollTargetBehavior(.paging)
-        // The band under the bar is drawn by the sheet (`topBand`).
-        .hidesTopScrollEdgeEffect()
+        // Settings' band: shown through the sheet's (`topBand`) once the day's list is scrolled.
+        .modifier(HardTopEdge())
         .scrollPosition(id: $page)
         .scrollIndicators(.hidden)
         .onScrollPhaseChange { _, phase in
@@ -615,5 +612,17 @@ private struct AssetThumbnail: View {
                 withAnimation(.easeOut(duration: 0.2)) { image = thumbnail }
             }
             .accessibilityLabel(asset.creationDate?.formatted(date: .omitted, time: .shortened) ?? "Photo")
+    }
+}
+
+/// iOS 26's hard scroll edge effect at the top: a translucent band ending in a line, as under
+/// Settings' bar.
+private struct HardTopEdge: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            content
+        }
     }
 }
