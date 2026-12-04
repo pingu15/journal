@@ -516,10 +516,13 @@ private extension View {
             .scrollDismissesKeyboard(.immediately)
             // Room for the floating tab bar and new-entry button below the last row.
             .contentMargins(.bottom, bottomMargin, for: .scrollContent)
+            // How far it has scrolled, which places the labels whose rows are off screen.
+            .onScrollGeometryChange(for: CGFloat.self, of: \.contentOffset.y) { _, offset in
+                tops.offset = offset
+            }
             .overlay {
                 // Clipped to the list, so a label pushed up out of it doesn't show above the card.
                 Color.clear
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { tops.listHeight = $0 }
                     .overlay(alignment: .top) {
                         VStack(spacing: 0) {
                             PinnedSectionLabel(sections: sections, labelTops: tops)
@@ -560,27 +563,46 @@ private struct LabelledSection {
     let dateStyle: EntryRow.DateStyle
 }
 
-/// Where each section's label row sits in the list (its top), as last reported.
+/// Where each section's label row sits in the list (its top).
 /// Kept in an object the list only holds, so the scroll redraws just the pinned label.
+///
+/// A row on screen reports its own place as it scrolls. Once it has left the screen it reports
+/// nothing more, and a fast swipe can carry it off between two reports, its last one still short of
+/// where it went; so it's placed instead by how far the list has scrolled since that report, which
+/// the list always knows. (Kept as last reported, a label swiped off the top never pinned, and
+/// none showed until a swipe back brought its row in again.)
 @Observable
 private final class LabelTops {
-    private(set) var tops: [Date: CGFloat] = [:]
+    /// The on-screen rows' tops, from the list's top.
+    private var tops: [Date: CGFloat] = [:]
+    /// The off-screen rows' tops in the list's content, from the list's top when unscrolled.
+    private var offscreen: [Date: CGFloat] = [:]
+    /// How far the list has scrolled. Read only for off-screen rows, so while every label is on
+    /// screen the scroll doesn't redraw the pinned label through it.
+    var offset: CGFloat = 0
     /// The list's top on screen. It moves with the card, whose movement rows don't report, so a
     /// label's place is worked out when it's reported, not from its last place on screen later.
     @ObservationIgnored var listTop: CGFloat = 0
-    @ObservationIgnored var listHeight: CGFloat = 0
+    /// Each row's last report, with how far the list had scrolled then.
+    @ObservationIgnored private var lastReport: [Date: (top: CGFloat, offset: CGFloat)] = [:]
 
-    /// A label's top on screen, or nil once its row has left the screen. A fast swipe can carry a
-    /// row off the top between two reports, its last one still below the pinned place; kept, the
-    /// label never pinned and none showed until a swipe back brought the row in again. So a row
-    /// gone from the top half counts as scrolled past, one gone from the bottom half as not yet
-    /// arrived.
+    /// A label's top on screen, or nil once its row has left the screen.
     func report(_ top: CGFloat?, for id: Date) {
         if let top {
-            tops[id] = top - listTop
-        } else if let last = tops[id] {
-            tops[id] = last < listHeight / 2 ? -.greatestFiniteMagnitude : .infinity
+            let fromList = top - listTop
+            lastReport[id] = (fromList, offset)
+            offscreen[id] = nil
+            tops[id] = fromList
+        } else if let last = lastReport[id] {
+            tops[id] = nil
+            offscreen[id] = last.top + last.offset
         }
+    }
+
+    /// A label's top, from the list's top; nil if its row hasn't been on screen yet.
+    func top(of id: Date) -> CGFloat? {
+        if let top = tops[id] { return top }
+        return offscreen[id].map { $0 - offset }
     }
 }
 
@@ -596,9 +618,9 @@ private struct PinnedSectionLabel: View {
         // The last section whose label's text has reached its pinned place (a label below the first
         // has less room above it, so it's pinned a little before its row reaches the top).
         if let index = sections.indices.last(where: { index in
-            (labelTops.tops[sections[index].id] ?? .infinity) <= Spacing.l - SectionLabelContent.top(isFirst: index == 0)
+            (labelTops.top(of: sections[index].id) ?? .infinity) <= Spacing.l - SectionLabelContent.top(isFirst: index == 0)
         }) {
-            let nextTop = sections.indices.contains(index + 1) ? labelTops.tops[sections[index + 1].id] : nil
+            let nextTop = sections.indices.contains(index + 1) ? labelTops.top(of: sections[index + 1].id) : nil
             SectionLabelContent(text: sections[index].title, isFirst: index == 0, isPinned: true)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
                 .offset(y: min(0, (nextTop ?? .infinity) - height))
