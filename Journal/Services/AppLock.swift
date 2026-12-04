@@ -262,7 +262,7 @@ final class PrivacyShield {
             cover.isOpen = true
             Task { @MainActor in
                 // The shackle flips open, and a moment to see it open, before the cover fades.
-                try? await Task.sleep(for: .milliseconds(700))
+                try? await Task.sleep(for: .milliseconds(900))
                 fade()
             }
         }
@@ -403,7 +403,7 @@ private struct LockGlyph: View {
                     .frame(width: width - line, height: height - bodyTop - line / 2)
                     .offset(x: line / 2, y: bodyTop)
             }
-            .animation(.smooth(duration: 0.5), value: isOpen)
+            .animation(.smooth(duration: 0.7), value: isOpen)
         }
         // One layer, so where the shackle meets the body isn't darker under the cover's opacity.
         .compositingGroup()
