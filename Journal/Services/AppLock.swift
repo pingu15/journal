@@ -113,6 +113,9 @@ final class PrivacyShield {
     private var generation = 0
     private var observers: [NSObjectProtocol] = []
     private var hasShown = false
+    /// A hide is under way (the lock opening, then the fade). Asked again meanwhile, as the app
+    /// becomes active after Face ID, it carries on rather than starting over with only a fade.
+    private var isHiding = false
     /// While onboarding shows, the lock waits (it may be on from an onboarding left unfinished):
     /// the app switcher isn't covered either.
     var isSuspended = false
@@ -180,6 +183,7 @@ final class PrivacyShield {
     private func fadeOut(_ window: UIWindow, generation current: Int) {
         UIView.animate(withDuration: 0.6, delay: 0, options: .curveEaseInOut, animations: { window.alpha = 0 }) { [weak self] finished in
             guard let self, finished, current == generation else { return }
+            isHiding = false
             window.isHidden = true
             cover.isOpen = false
             cover.showsLock = true
@@ -236,12 +240,14 @@ final class PrivacyShield {
                 hasShown = true
                 if !lock.isUnlocked { playIntro() }
             }
+            isHiding = false
             window?.layer.removeAllAnimations()
             window?.alpha = 1
             window?.isHidden = false
             // Drawn now, not on the next pass, which may come after the app switcher's snapshot.
             window?.layoutIfNeeded()
-        } else if let window, !window.isHidden {
+        } else if let window, !window.isHidden, !isHiding {
+            isHiding = true
             generation += 1
             let current = generation
             let fade = { [weak self] in
@@ -252,9 +258,19 @@ final class PrivacyShield {
             // app switcher) it only fades.
             guard lock.unlockCount != unlockCountWhenShown else { return fade() }
             unlockCountWhenShown = lock.unlockCount
-            cover.isOpen = true
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(550))
+                // Face ID answers while its checkmark is still up, over the lock: the app is active
+                // again only once that's gone. The lock opens after, where it can be seen.
+                let deadline = ContinuousClock.now + .seconds(2)
+                while UIApplication.shared.applicationState != .active, ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(30))
+                }
+                guard current == generation else { return }
+                try? await Task.sleep(for: .milliseconds(150))
+                guard current == generation else { return }
+                cover.isOpen = true
+                // The shackle lifts, and a moment to see it open, before the cover fades.
+                try? await Task.sleep(for: .milliseconds(650))
                 fade()
             }
         }
@@ -304,11 +320,11 @@ private struct LockCover: View {
         ZStack {
             CoverBlur()
             VStack(spacing: Spacing.l) {
-                Image(systemName: state.isOpen ? "lock.open" : "lock")
+                // Sized by the symbol it stands in for, so it follows the type scale.
+                Image(systemName: "lock")
                     .font(Typography.lockIcon)
-                    // The shackle lifts out of the same lock, rather than one symbol swapped for another.
-                    .contentTransition(.symbolEffect(.replace.magic(fallback: .downUp.byLayer)))
-                    .animation(.smooth(duration: 0.45), value: state.isOpen)
+                    .hidden()
+                    .overlay { LockGlyph(isOpen: state.isOpen) }
                     // Comes into focus as it fades in, rather than popping up from smaller.
                     .blur(radius: state.isLockShown ? 0 : 8)
                     .opacity(state.isLockShown ? 1 : 0)
@@ -348,6 +364,74 @@ private struct LockCover: View {
         .accessibilityLabel(state.showsLock ? "Locked" : "Today")
         .accessibilityHint(state.showsLock ? "Unlocks with \(lock.biometryName)" : "")
         .accessibilityAddTraits(state.showsLock ? .isButton : [])
+    }
+}
+
+/// The cover's lock, drawn rather than SF Symbols' `lock` and `lock.open`, so it opens as one lock:
+/// the shackle lifts out of the body and swings open on its right leg. (Between the two symbols
+/// iOS could only swap one for the other.)
+private struct LockGlyph: View {
+    let isOpen: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width, height = proxy.size.height
+            let line = width * 0.09
+            // Where the body's top edge runs (the middle of its line).
+            let bodyTop = height * 0.45
+            let shackleWidth = width * 0.58
+            let lift = height * 0.17
+            ZStack(alignment: .topLeading) {
+                Shackle(leftLeg: bodyTop - line / 2, rightLeg: bodyTop + lift - line / 2)
+                    .stroke(style: StrokeStyle(lineWidth: line, lineCap: .butt))
+                    .frame(width: shackleWidth, height: bodyTop + lift)
+                    // Its right leg stays in the body as it lifts; the left swings out, turning
+                    // about the right as a real shackle does.
+                    .rotation3DEffect(
+                        .degrees(isOpen ? 38 : 0),
+                        axis: (x: 0, y: 1, z: 0),
+                        anchor: UnitPoint(x: 1 - line / 2 / shackleWidth, y: 0.5),
+                        perspective: 0.3
+                    )
+                    .offset(x: (width - shackleWidth) / 2, y: line / 2 + (isOpen ? -lift : 0))
+                    // Hidden inside the body, as if passing into it.
+                    .mask {
+                        Rectangle()
+                            .padding(-height)
+                            .overlay(alignment: .topLeading) {
+                                Rectangle()
+                                    .frame(width: width, height: height - bodyTop)
+                                    .offset(y: bodyTop)
+                                    .blendMode(.destinationOut)
+                            }
+                            .compositingGroup()
+                    }
+                RoundedRectangle(cornerRadius: width * 0.17, style: .continuous)
+                    .stroke(lineWidth: line)
+                    .frame(width: width - line, height: height - bodyTop - line / 2)
+                    .offset(x: line / 2, y: bodyTop)
+            }
+            .animation(.spring(duration: 0.55, bounce: 0.25), value: isOpen)
+        }
+        // One layer, so where the shackle meets the body isn't darker under the cover's opacity.
+        .compositingGroup()
+    }
+}
+
+/// A lock's shackle: an arch over two legs, each ending this far down from the top.
+nonisolated private struct Shackle: Shape {
+    let leftLeg: CGFloat
+    let rightLeg: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let radius = rect.width / 2
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: leftLeg))
+        path.addLine(to: CGPoint(x: rect.minX, y: radius))
+        path.addArc(center: CGPoint(x: rect.midX, y: radius), radius: radius,
+                    startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rightLeg))
+        return path
     }
 }
 
