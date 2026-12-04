@@ -141,7 +141,7 @@ final class PrivacyShield {
             try? await Task.sleep(for: .milliseconds(400))
             withAnimation(.easeInOut(duration: 1.4)) { cover.isWritten = true }
             try? await Task.sleep(for: .milliseconds(1700))
-            withAnimation(.smooth(duration: 0.8)) { cover.isLockShown = true }
+            withAnimation(.smooth(duration: 0.35)) { cover.isLockShown = true }
         }
     }
 
@@ -258,19 +258,11 @@ final class PrivacyShield {
             // app switcher) it only fades.
             guard lock.unlockCount != unlockCountWhenShown else { return fade() }
             unlockCountWhenShown = lock.unlockCount
+            // Right as Face ID succeeds: on an iPhone it shows in the Dynamic Island, clear of the lock.
+            cover.isOpen = true
             Task { @MainActor in
-                // Face ID answers while its checkmark is still up, over the lock: the app is active
-                // again only once that's gone. The lock opens after, where it can be seen.
-                let deadline = ContinuousClock.now + .seconds(2)
-                while UIApplication.shared.applicationState != .active, ContinuousClock.now < deadline {
-                    try? await Task.sleep(for: .milliseconds(30))
-                }
-                guard current == generation else { return }
-                try? await Task.sleep(for: .milliseconds(150))
-                guard current == generation else { return }
-                cover.isOpen = true
-                // The shackle lifts, and a moment to see it open, before the cover fades.
-                try? await Task.sleep(for: .milliseconds(650))
+                // The shackle flips open, and a moment to see it open, before the cover fades.
+                try? await Task.sleep(for: .milliseconds(700))
                 fade()
             }
         }
@@ -368,7 +360,7 @@ private struct LockCover: View {
 }
 
 /// The cover's lock, drawn rather than SF Symbols' `lock` and `lock.open`, so it opens as one lock:
-/// the shackle lifts out of the body and swings open on its right leg. (Between the two symbols
+/// the shackle lifts a little and flips over on its right leg, ending as `lock.open` draws it. (Between the two symbols
 /// iOS could only swap one for the other.)
 private struct LockGlyph: View {
     let isOpen: Bool
@@ -380,18 +372,18 @@ private struct LockGlyph: View {
             // Where the body's top edge runs (the middle of its line).
             let bodyTop = height * 0.45
             let shackleWidth = width * 0.58
-            let lift = height * 0.17
+            let lift = height * 0.06
             ZStack(alignment: .topLeading) {
                 Shackle(leftLeg: bodyTop - line / 2, rightLeg: bodyTop + lift - line / 2)
-                    .stroke(style: StrokeStyle(lineWidth: line, lineCap: .butt))
+                    .stroke(style: StrokeStyle(lineWidth: line, lineCap: .round))
                     .frame(width: shackleWidth, height: bodyTop + lift)
-                    // Its right leg stays in the body as it lifts; the left swings out, turning
-                    // about the right as a real shackle does.
+                    // A half turn about its right leg, which stays in the body: the arch flips over
+                    // to the right, its free leg hanging just above the body.
                     .rotation3DEffect(
-                        .degrees(isOpen ? 38 : 0),
+                        .degrees(isOpen ? 180 : 0),
                         axis: (x: 0, y: 1, z: 0),
-                        anchor: UnitPoint(x: 1 - line / 2 / shackleWidth, y: 0.5),
-                        perspective: 0.3
+                        anchor: UnitPoint(x: 1, y: 0.5),
+                        perspective: 0.5
                     )
                     .offset(x: (width - shackleWidth) / 2, y: line / 2 + (isOpen ? -lift : 0))
                     // Hidden inside the body, as if passing into it.
@@ -411,7 +403,7 @@ private struct LockGlyph: View {
                     .frame(width: width - line, height: height - bodyTop - line / 2)
                     .offset(x: line / 2, y: bodyTop)
             }
-            .animation(.spring(duration: 0.55, bounce: 0.25), value: isOpen)
+            .animation(.smooth(duration: 0.5), value: isOpen)
         }
         // One layer, so where the shackle meets the body isn't darker under the cover's opacity.
         .compositingGroup()
