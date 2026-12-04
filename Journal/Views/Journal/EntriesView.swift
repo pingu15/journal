@@ -376,8 +376,7 @@ extension View {
 /// label pinned, rows that swipe open.
 struct EntryMonthList: View {
     let entries: [Entry]
-    /// How far its content (and the pinned label) starts above where the list would put it: up
-    /// under a solid bar, eating into the room above the first label.
+    /// How much less room there is above the first label and the pinned one, under a solid bar.
     var raisedBy: CGFloat = 0
     let open: (Entry) -> Void
 
@@ -398,8 +397,11 @@ struct EntryMonthList: View {
                 }
             }
         }
-        .contentMargins(.top, -raisedBy, for: .scrollContent)
-        .pinnedSectionLabels(months.map { ($0.month, $0.title) }, tops: labelTops, bottomMargin: Spacing.l, raisedBy: raisedBy)
+        .pinnedSectionLabels(months.map { ($0.month, $0.title) }, tops: labelTops, bottomMargin: Spacing.l)
+        // Taken off the labels' padding, not by starting the content above the list's top (a
+        // negative content margin): that left the first row partly outside the list, and on a
+        // device, after a bounce at the top, the list dropped it, label and pinned copy alike.
+        .environment(\.sectionLabelRaise, raisedBy)
         .onScrollPhaseChange { _, phase in
             if phase == .interacting { swipedOpen = nil }
         }
@@ -445,12 +447,18 @@ private struct SectionLabelContent: View {
     var isFirst = false
     var isPinned = false
 
+    @Environment(\.sectionLabelRaise) private var raise
+
     /// Above and below a label between two lines alike, so it's centered between them.
     static let padding = (Spacing.l + Spacing.m) / 2
 
     /// Above the text. The first label keeps more room under the card's top (and the grabber), and
-    /// the pinned copy always has that much, so a label's text sits as far down when pinned.
-    static func top(isFirst: Bool) -> CGFloat { isFirst ? Spacing.l : padding }
+    /// the pinned copy always has that much, so a label's text sits as far down when pinned. Less by
+    /// `raise` for both, under a bar.
+    static func top(isFirst: Bool, raise: CGFloat = 0) -> CGFloat { isFirst ? Spacing.l - raise : padding }
+
+    /// Above the pinned copy's text.
+    static func pinnedTop(raise: CGFloat) -> CGFloat { Spacing.l - raise }
 
     /// Below the text. The first label's line stays where the Calendar's and Insights' match it.
     static func bottom(isFirst: Bool) -> CGFloat { isFirst ? Spacing.m : padding }
@@ -458,7 +466,7 @@ private struct SectionLabelContent: View {
     var body: some View {
         MetaLabel(text)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, isPinned ? Spacing.l : Self.top(isFirst: isFirst))
+            .padding(.top, isPinned ? Self.pinnedTop(raise: raise) : Self.top(isFirst: isFirst, raise: raise))
             .padding(.bottom, Self.bottom(isFirst: isFirst) - (isPinned ? 1 : 0))
             .overlay(alignment: .bottom) {
                 if !isPinned {
@@ -506,7 +514,7 @@ extension View {
 
 private extension View {
     /// A list of sections led by `SectionLabel`s, with the top section's label pinned over it.
-    func pinnedSectionLabels(_ sections: [(id: Date, title: String)], tops: LabelTops, bottomMargin: CGFloat = 96, raisedBy: CGFloat = 0) -> some View {
+    func pinnedSectionLabels(_ sections: [(id: Date, title: String)], tops: LabelTops, bottomMargin: CGFloat = 96) -> some View {
         listStyle(.plain)
             // Rows pass under the pinned label with a clean edge, not iOS 26's soft fade.
             .hidesTopScrollEdgeEffect()
@@ -533,8 +541,6 @@ private extension View {
                         // in a sheet at full height, so labels pinned late, leaving a gap with none.
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { tops.listTop = $0 }
                     }
-                    // Raised with the list's content (and clipped that far up).
-                    .padding(.top, -raisedBy)
                     .clipped()
             }
     }
@@ -612,13 +618,15 @@ private final class LabelTops {
 private struct PinnedSectionLabel: View {
     let sections: [(id: Date, title: String)]
     let labelTops: LabelTops
+    @Environment(\.sectionLabelRaise) private var raise
     @State private var height: CGFloat = 0
 
     var body: some View {
         // The last section whose label's text has reached its pinned place (a label below the first
         // has less room above it, so it's pinned a little before its row reaches the top).
         if let index = sections.indices.last(where: { index in
-            (labelTops.top(of: sections[index].id) ?? .infinity) <= Spacing.l - SectionLabelContent.top(isFirst: index == 0)
+            (labelTops.top(of: sections[index].id) ?? .infinity)
+                <= SectionLabelContent.pinnedTop(raise: raise) - SectionLabelContent.top(isFirst: index == 0, raise: raise)
         }) {
             let nextTop = sections.indices.contains(index + 1) ? labelTops.top(of: sections[index + 1].id) : nil
             SectionLabelContent(text: sections[index].title, isFirst: index == 0, isPinned: true)
@@ -763,3 +771,9 @@ private struct TrashList<Header: View>: View {
         .environment(AppRouter())
 }
 #endif
+
+private extension EnvironmentValues {
+    /// How much less room there is above a list's first section label and its pinned label: a list
+    /// right under a solid bar, where the usual room read as a gap.
+    @Entry var sectionLabelRaise: CGFloat = 0
+}
