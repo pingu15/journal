@@ -98,6 +98,12 @@ extension Entry {
         max(1, Int((Double(wordCount) / 230).rounded(.up)))
     }
 
+    /// "1 word · 1 min read", "120 words · 1 min read".
+    var lengthSummary: String {
+        let words = wordCount == 1 ? "1 word" : "\(wordCount) words"
+        return "\(words) · \(readingMinutes) min read"
+    }
+
     /// Every word of `query` must match: text and place by substring; dates by whole word
     /// ("friday", "oct", "october", "6", "2025", "10/6/2025"), so "Oct 6" doesn't match Oct 16 or 2026.
     func matches(_ query: String) -> Bool {

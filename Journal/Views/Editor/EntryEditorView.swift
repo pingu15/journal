@@ -114,7 +114,7 @@ struct EntryEditorView: View {
                             }
                         }
                         Section {
-                            Text("\(entry.wordCount) words · \(entry.readingMinutes) min read")
+                            Text(entry.lengthSummary)
                             Text("Edited \(entry.updatedAt.formatted(.relative(presentation: .named)))")
                         }
                     }
@@ -129,7 +129,7 @@ struct EntryEditorView: View {
                             Button("Delete Entry", systemImage: "trash", role: .destructive) { confirmingDelete = true }
                         }
                         Section {
-                            Text("\(entry.wordCount) words · \(entry.readingMinutes) min read")
+                            Text(entry.lengthSummary)
                             Text("Edited \(entry.updatedAt.formatted(.relative(presentation: .named)))")
                         }
                     }

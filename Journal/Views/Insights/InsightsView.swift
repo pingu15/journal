@@ -200,7 +200,7 @@ private struct ActivityHeatmap: View {
                 .fill(wordsByDay[day] != nil ? Theme.activityFilled : Theme.activityEmpty)
                 .accessibilityElement()
                 .accessibilityLabel(day.formatted(date: .abbreviated, time: .omitted))
-                .accessibilityValue(wordsByDay[day].map { "\($0) words" } ?? "No entries")
+                .accessibilityValue(wordsByDay[day].map { $0 == 1 ? "1 word" : "\($0) words" } ?? "No entries")
         }
     }
 
