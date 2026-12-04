@@ -319,15 +319,20 @@ private final class EntryDotView: MKAnnotationView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// Dips and springs back, as a pressed button would: its taps don't come through the view itself
-    /// (`isEnabled` is off), so this stands in for a pressed state.
+    /// (`isEnabled` is off), so this stands in for a pressed state. One animation that leaves the
+    /// dot's size alone: as two UIView animations, the spring back was additive, which
+    /// `StillDotLayer` drops, so a tapped dot stayed shrunk.
     func pulse() {
-        UIView.animate(withDuration: 0.08, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-            self.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
-        } completion: { _ in
-            UIView.animate(springDuration: 0.3, bounce: 0.3) {
-                self.transform = .identity
-            }
-        }
+        let pulse = CAKeyframeAnimation(keyPath: "transform.scale")
+        pulse.values = [1, 0.85, 1.03, 1]
+        pulse.keyTimes = [0, 0.2, 0.6, 1]
+        pulse.timingFunctions = [
+            CAMediaTimingFunction(name: .easeOut),
+            CAMediaTimingFunction(name: .easeInEaseOut),
+            CAMediaTimingFunction(name: .easeInEaseOut),
+        ]
+        pulse.duration = 0.4
+        layer.add(pulse, forKey: "pulse")
     }
 
     override func accessibilityActivate() -> Bool {
@@ -339,6 +344,8 @@ private final class EntryDotView: MKAnnotationView {
         super.prepareForDisplay()
         // A reused dot may be from before the accent changed.
         backgroundColor = UITheme.accent
+        // Every dot the same size.
+        transform = .identity
         let count = (annotation as? MKClusterAnnotation)?.memberAnnotations.count ?? 1
         label.text = count.formatted()
         accessibilityLabel = count == 1 ? "1 entry" : "\(count) entries"
