@@ -134,6 +134,8 @@ enum Typography {
     /// In a row's swipe buttons.
     static let smallIcon = Font.system(.subheadline).weight(.medium)
     static let icon = Font.system(.title2)
+    /// The check in the circle beside a row while selecting entries.
+    static let selectionCheck = Font.system(size: 12, weight: .bold)
     /// The lock over the logo on the locked cover: fixed, like the logo it sits on.
     static let lockIcon = Font.system(size: 56)
 

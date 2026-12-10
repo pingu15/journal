@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// The home screen: entries grouped by month, newest first — or Recently Deleted.
 struct EntriesView: View {
@@ -26,7 +27,13 @@ struct EntriesView: View {
     /// Where the bar's search button is, for the field to grow out of.
     @State private var searchButtonFrame: CGRect = .zero
     @State private var labelTops = LabelTops()
-    /// The row swiped open to show its delete button, if any.
+    /// The entries picked while selecting (started by holding a row); nil when not
+    /// selecting.
+    @State private var selection: Set<PersistentIdentifier>?
+    @State private var confirmingDelete = false
+    @State private var shareFailed = false
+    @AppStorage(JournalName.storageKey) private var journalName = JournalName.default
+    /// The row swiped open to show its buttons, if any.
     @State private var swipedOpen: PersistentIdentifier?
 
     private static let topID = "top"
@@ -73,7 +80,7 @@ struct EntriesView: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 ZStack {
-                    if filter == .all && !searchActive {
+                    if filter == .all && !searchActive && selection == nil {
                         NewEntryButton(action: newEntry)
                             .padding(.trailing, Spacing.l)
                             .padding(.bottom, Spacing.l)
@@ -81,11 +88,23 @@ struct EntriesView: View {
                     }
                 }
                 .animation(.snappy, value: searchActive)
+                .animation(.snappy, value: selection == nil)
+            }
+            .alert(deleteTitle, isPresented: $confirmingDelete) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive, action: deleteSelection)
+            } message: {
+                Text(deleteMessage)
+            }
+            .alert("Couldn't export these entries", isPresented: $shareFailed) {
+                Button("OK", role: .cancel) {}
             }
         }
         // Hidden from the stack rather than the editor, so it's back as soon as the editor starts
-        // closing (a pushed view's own setting only lifts once its pop animation ends).
-        .toolbar(router.journalPath.isEmpty ? .visible : .hidden, for: .tabBar)
+        // closing (a pushed view's own setting only lifts once its pop animation ends). While
+        // selecting, the selection's actions take its place.
+        .toolbar(router.journalPath.isEmpty && selection == nil ? .visible : .hidden, for: .tabBar)
+        .onChange(of: filter) { selection = nil }
         .sensoryFeedback(.impact(weight: .light), trigger: newEntryCount)
         .onChange(of: router.journalPath) { _, path in
             if path.isEmpty {
@@ -99,6 +118,7 @@ struct EntriesView: View {
             router.pendingNewEntry = false
             router.journalPath.removeAll()
             filter = .all
+            selection = nil
             newEntry()
         }
     }
@@ -108,6 +128,15 @@ struct EntriesView: View {
     /// These stay while searching, when the bar is hidden: taken out, they'd fly off on their own.
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        if selection != nil {
+            selectionToolbar
+        } else {
+            pageToolbar
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var pageToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             InsightsButton()
         }
@@ -126,13 +155,61 @@ struct EntriesView: View {
         }
     }
 
+    /// Select All and Done (a checkmark) in the bar; below, in the tab bar's place, what can be done with the
+    /// selected entries: Share and Delete, or in Recently Deleted, Restore and Delete.
+    @ToolbarContentBuilder
+    private var selectionToolbar: some ToolbarContent {
+        let allSelected = !selectable.isEmpty && selectedEntries.count == selectable.count
+        ToolbarItem(placement: .topBarLeading) {
+            Button(allSelected ? "Deselect All" : "Select All") {
+                withAnimation(.snappy) {
+                    selection = allSelected ? [] : Set(selectable.map(\.persistentModelID))
+                }
+            }
+            .onSandBar()
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("Done", systemImage: "checkmark") {
+                withAnimation(.snappy) { selection = nil }
+            }
+            .onSandBar()
+        }
+
+        ToolbarItem(placement: .bottomBar) {
+            if filter == .all {
+                Button("Share", systemImage: "square.and.arrow.up", action: shareSelection)
+                .disabled(selectedEntries.isEmpty)
+            } else {
+                Button("Restore", systemImage: "arrow.uturn.backward", action: restoreSelection)
+                    .disabled(selectedEntries.isEmpty)
+            }
+        }
+        ToolbarSpacer(.flexible, placement: .bottomBar)
+        ToolbarItem(placement: .bottomBar) {
+            Text(selectionCount)
+                .font(Typography.action)
+                .foregroundStyle(Theme.primaryText)
+                // Changes at once, not with the rows' animation.
+                .transaction { $0.animation = nil }
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarSpacer(.flexible, placement: .bottomBar)
+        ToolbarItem(placement: .bottomBar) {
+            Button("Delete", systemImage: "trash", role: .destructive) {
+                confirmingDelete = true
+            }
+            .tint(Theme.destructive)
+            .disabled(selectedEntries.isEmpty)
+        }
+    }
+
     @ViewBuilder
     private var content: some View {
         switch filter {
         case .all:
             timeline
         case .recentlyDeleted:
-            TrashList(entries: trashed.filter { $0.matches(searchText) }) {
+            TrashList(entries: trashed.filter { $0.matches(searchText) }, selection: $selection, canSelect: !searchActive) {
                 topMarker
             }
         }
@@ -157,6 +234,7 @@ struct EntriesView: View {
             }
         }
         .pinnedSectionLabels(labelledSections.map { ($0.id, $0.title) }, tops: labelTops)
+        .selectionBarFade(selection != nil)
         .onScrollPhaseChange { _, phase in
             if phase == .interacting { swipedOpen = nil }
         }
@@ -242,7 +320,13 @@ struct EntriesView: View {
     }
 
     private func row(for entry: Entry, dateStyle: EntryRow.DateStyle = .day) -> some View {
-        JournalEntryRow(entry: entry, dateStyle: dateStyle, swipedOpen: $swipedOpen) {
+        SelectableEntryRow(
+            row: EntryRow(entry: entry, dateStyle: dateStyle),
+            kind: .journal,
+            selection: $selection,
+            swipedOpen: $swipedOpen,
+            canSelect: !searchActive
+        ) {
             router.journalPath.append(entry)
         }
     }
@@ -259,6 +343,75 @@ struct EntriesView: View {
                   ? "line.3.horizontal.decrease"
                   : "line.3.horizontal.decrease.circle.fill")
         }
+    }
+
+    // MARK: - Selection
+
+    /// The entries the page shows, to select from.
+    private var selectable: [Entry] { filter == .all ? entries : trashed }
+
+    private var selectedEntries: [Entry] {
+        guard let selection else { return [] }
+        return selectable.filter { selection.contains($0.persistentModelID) }
+    }
+
+    private var selectionCount: String {
+        switch selectedEntries.count {
+        case 0: "Select Entries"
+        case 1: "1 Entry"
+        case let count: "\(count) Entries"
+        }
+    }
+
+    private var deleteTitle: String {
+        selectedEntries.count == 1 ? "Delete this entry?" : "Delete \(selectedEntries.count) entries?"
+    }
+
+    private var deleteMessage: String {
+        let subject = selectedEntries.count == 1 ? "It" : "They"
+        return filter == .all
+            ? "\(subject) will stay in Recently Deleted for \(Entry.trashRetentionDays) days."
+            : "\(subject) will be deleted permanently. This can't be undone."
+    }
+
+    /// The selection as a PDF, made as Settings exports the whole journal: its name and the
+    /// selection's dates on the title page, then the entries, oldest first.
+    private func shareSelection() {
+        let entries = selectedEntries
+        let name = JournalName.display(journalName)
+        Task {
+            do {
+                let url = try JournalExport.write(.pdf, entries: entries, journalName: name)
+                await ShareSheet.present(url)
+            } catch {
+                shareFailed = true
+            }
+        }
+    }
+
+    // Saved in the animation too: that's what takes the rows out of the list.
+
+    /// To Recently Deleted from the journal; for good from Recently Deleted.
+    private func deleteSelection() {
+        let entries = selectedEntries
+        withAnimation {
+            for entry in entries {
+                if filter == .all { entry.moveToTrash() } else { context.delete(entry) }
+            }
+            try? context.save()
+            selection = nil
+        }
+        WidgetSync.update(in: context)
+    }
+
+    private func restoreSelection() {
+        let entries = selectedEntries
+        withAnimation {
+            for entry in entries { entry.restore() }
+            try? context.save()
+            selection = nil
+        }
+        WidgetSync.update(in: context)
     }
 
     // MARK: - Data
@@ -356,6 +509,231 @@ struct JournalEntryRow: View {
         withAnimation {
             entry.moveToTrash()
             try? context.save()
+        }
+    }
+}
+
+/// An entry's row on the journal page (the journal and Recently Deleted). A tap opens the entry or,
+/// while selecting, picks it. Swiping it left opens its buttons: Share and Delete, or in Recently
+/// Deleted, Restore and Delete. Holding it starts selecting, with it picked: the selection's bar then
+/// acts on all of them.
+private struct SelectableEntryRow: View {
+    enum Kind {
+        /// The journal's own entries.
+        case journal
+        /// Recently Deleted's: restored, or deleted for good.
+        case trash
+    }
+
+    let row: EntryRow
+    let kind: Kind
+    @Binding var selection: Set<PersistentIdentifier>?
+    /// The row swiped open to show its buttons, if any.
+    @Binding var swipedOpen: PersistentIdentifier?
+    /// Off while searching, when the search field covers the selection's bar.
+    let canSelect: Bool
+    let open: () -> Void
+
+    @Environment(\.modelContext) private var context
+    @State private var taps = 0
+    @State private var starts = 0
+    @State private var confirmingDelete = false
+
+    private var entry: Entry { row.entry }
+    private var id: PersistentIdentifier { entry.persistentModelID }
+    private var isSelected: Bool { selection?.contains(id) == true }
+
+    var body: some View {
+        Button {
+            // The release that ends a hold isn't a tap.
+            if RowHold.endsTap { return }
+            if swipedOpen != nil {
+                // A tap while a row is swiped open just closes it.
+                swipedOpen = nil
+            } else if selection != nil {
+                taps += 1
+                withAnimation(.snappy) { toggle() }
+            } else if Date.now.timeIntervalSince(RowOpening.since) > 0.5 {
+                // The press shows first, then the entry opens. A tap on another row in the moment
+                // before it opens is ignored, or both would open, one over the other.
+                taps += 1
+                RowOpening.since = .now
+                Task {
+                    try? await Task.sleep(for: SwipeRowButtonStyle.tapDuration)
+                    open()
+                }
+            }
+        } label: {
+            // The row keeps its width and slides right, off the edge, making room for the mark.
+            row
+                .entryRowPadding()
+                .offset(x: selection == nil ? 0 : SelectionMark.room)
+                .overlay(alignment: .leading) {
+                    if selection != nil {
+                        SelectionMark(isSelected: isSelected)
+                            .padding(.leading, EntriesView.contentInset)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+                    }
+                }
+                .clipped()
+        }
+        .buttonStyle(SwipeRowButtonStyle())
+        .environment(\.rowTaps, taps)
+        .rowSwipeActions(
+            id: id,
+            openRow: $swipedOpen,
+            trailingInset: EntriesView.contentInset,
+            // None while selecting: the selection's bar has them.
+            actions: selection == nil ? swipeActions : []
+        )
+        .environment(\.rowIsSelecting, selection != nil)
+        .environment(\.rowIsSelected, isSelected)
+        // On the next turn: a change made in the gesture's callback isn't animated, so the held
+        // row jumped while the others slid.
+        .gesture(Hold { if canSelect { DispatchQueue.main.async { select() } } })
+        .sensoryFeedback(.impact(weight: .medium), trigger: starts)
+        .entryListRow()
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAction(named: selection == nil ? "Select" : isSelected ? "Deselect" : "Select") {
+            withAnimation(.snappy) { selection == nil ? select() : toggle() }
+        }
+        .alert("Delete this entry?", isPresented: $confirmingDelete) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive, action: delete)
+        } message: {
+            Text(deleteMessage)
+        }
+    }
+
+    private var deleteMessage: String {
+        switch kind {
+        case .journal: "It will stay in Recently Deleted for \(Entry.trashRetentionDays) days."
+        // Worded like the photo viewer's: the same question for the same kind of delete.
+        case .trash: "It will be deleted permanently. This can't be undone."
+        }
+    }
+
+    private var swipeActions: [RowSwipeAction] {
+        switch kind {
+        case .journal:
+            [
+                RowSwipeAction(title: "Share", symbol: "square.and.arrow.up", tint: Theme.accent, removesRow: false) {
+                    Task { await JournalExport.sharePDF(of: entry) }
+                },
+                // Leaves the row in place while it asks.
+                RowSwipeAction(title: "Delete", symbol: "trash", tint: Theme.destructive, removesRow: false) {
+                    confirmingDelete = true
+                },
+            ]
+        case .trash:
+            [
+                RowSwipeAction(title: "Restore", symbol: "arrow.uturn.backward", tint: Theme.accent) {
+                    withAnimation {
+                        entry.restore()
+                        try? context.save()
+                    }
+                },
+                RowSwipeAction(title: "Delete", accessibilityTitle: "Delete Permanently", symbol: "trash", tint: Theme.destructive, removesRow: false) {
+                    confirmingDelete = true
+                },
+            ]
+        }
+    }
+
+    /// Saved in the animation too: that's what takes the row out of the list.
+    private func delete() {
+        withAnimation {
+            switch kind {
+            case .journal: entry.moveToTrash()
+            case .trash: context.delete(entry)
+            }
+            try? context.save()
+        }
+    }
+
+    private func toggle() {
+        guard var picked = selection else { return }
+        if picked.remove(id) == nil { picked.insert(id) }
+        selection = picked
+    }
+
+    /// Picks the row, starting to select if it wasn't already.
+    private func select() {
+        if selection == nil { starts += 1 }
+        swipedOpen = nil
+        withAnimation(.snappy) { selection = (selection ?? []).union([id]) }
+    }
+}
+
+/// When a journal row last started opening its entry.
+private enum RowOpening {
+    static var since = Date.distantPast
+}
+
+/// A hold on a row, whose release the row's button still takes for a tap.
+private enum RowHold {
+    static var isHolding = false
+    static var endedAt = Date.distantPast
+
+    /// Whether a tap now is the release of a hold.
+    static var endsTap: Bool { isHolding || Date.now.timeIntervalSince(endedAt) < 0.1 }
+}
+
+/// The button beside a row while selecting, a small circle in the swipe buttons' style: a quiet
+/// wash, or once picked, the accent with a white check.
+private struct SelectionMark: View {
+    let isSelected: Bool
+
+    static let size: CGFloat = 24
+    /// How far the row slides right: as far in from the left edge as the swipe buttons are from the
+    /// right, the mark, then the row's own leading padding as the gap.
+    static var room: CGFloat { EntriesView.contentInset + size }
+
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(Typography.selectionCheck)
+            .foregroundStyle(Theme.onAccent)
+            .opacity(isSelected ? 1 : 0)
+            .scaleEffect(isSelected ? 1 : 0.5)
+            .frame(width: Self.size, height: Self.size)
+            .background(isSelected ? Theme.accent : Theme.surface, in: .circle)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A long press, alongside the row's swipe. The row's button still sees its release as a tap
+/// (`RowHold`).
+private struct Hold: UIGestureRecognizerRepresentable {
+    let onBegin: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let hold = UILongPressGestureRecognizer()
+        hold.minimumPressDuration = 0.4
+        hold.delegate = context.coordinator
+        return hold
+    }
+
+    func handleUIGestureRecognizerAction(_ hold: UILongPressGestureRecognizer, context: Context) {
+        switch hold.state {
+        case .began:
+            RowHold.isHolding = true
+            onBegin()
+        case .ended, .cancelled, .failed:
+            RowHold.isHolding = false
+            RowHold.endedAt = .now
+        default:
+            break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(
+            _ gesture: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool {
+            !(other is UIPanGestureRecognizer && other.view is UIScrollView)
         }
     }
 }
@@ -513,6 +891,29 @@ extension View {
 }
 
 private extension View {
+    /// While selecting, the bar sits over a fade, as the tab bar does, not iOS's band of its own; a
+    /// deeper one than the page's, so the count, plain text, stays clear of the rows behind it.
+    func selectionBarFade(_ isSelecting: Bool) -> some View {
+        scrollEdgeEffectHidden(isSelecting, for: .bottom)
+            .overlay(alignment: .bottom) {
+                if isSelecting {
+                    LinearGradient(
+                        stops: [
+                            .init(color: Theme.background.opacity(0), location: 0),
+                            .init(color: Theme.background.opacity(0.9), location: 0.45),
+                            .init(color: Theme.background, location: 0.6),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 150)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+            }
+    }
+
     /// A list of sections led by `SectionLabel`s, with the top section's label pinned over it.
     func pinnedSectionLabels(_ sections: [(id: Date, title: String)], tops: LabelTops, bottomMargin: CGFloat = 96) -> some View {
         listStyle(.plain)
@@ -642,16 +1043,14 @@ private struct PinnedSectionLabel: View {
 /// Deleted entries, kept for `Entry.trashRetentionDays` days.
 private struct TrashList<Header: View>: View {
     let entries: [Entry]
+    @Binding var selection: Set<PersistentIdentifier>?
+    let canSelect: Bool
     @ViewBuilder let header: Header
 
-    @Environment(\.modelContext) private var context
     @Environment(AppRouter.self) private var router
     @State private var labelTops = LabelTops()
     /// The row swiped open to show its buttons, if any.
     @State private var swipedOpen: PersistentIdentifier?
-    @State private var taps = 0
-    /// Asked about before it goes: unlike moving an entry here, this can't be undone.
-    @State private var deleting: Entry?
 
     /// The one pinned label's key: labels are keyed by date, for the journal's months.
     private static var labelID: Date { .distantPast }
@@ -673,18 +1072,9 @@ private struct TrashList<Header: View>: View {
             }
         }
         .pinnedSectionLabels(entries.isEmpty ? [] : [(Self.labelID, count)], tops: labelTops)
+        .selectionBarFade(selection != nil)
         .onScrollPhaseChange { _, phase in
             if phase == .interacting { swipedOpen = nil }
-        }
-        // Worded like the photo viewer's: the same question for the same kind of delete.
-        .alert("Delete this entry?", isPresented: Binding(
-            get: { deleting != nil },
-            set: { if !$0 { deleting = nil } }
-        ), presenting: deleting) { entry in
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { deletePermanently(entry) }
-        } message: { _ in
-            Text("It will be deleted permanently. This can't be undone.")
         }
         .overlay {
             // Centered on the screen rather than placed in the list.
@@ -699,66 +1089,15 @@ private struct TrashList<Header: View>: View {
     }
 
     private func row(for entry: Entry) -> some View {
-        // Opens the entry to read (the editor is read-only until it's restored); a tap while a row
-        // is swiped open just closes it.
-        Button {
-            if swipedOpen != nil {
-                swipedOpen = nil
-            } else if router.journalPath.isEmpty {
-                // The press shows first, then the entry opens.
-                taps += 1
-                Task {
-                    try? await Task.sleep(for: SwipeRowButtonStyle.tapDuration)
-                    if router.journalPath.isEmpty { router.journalPath.append(entry) }
-                }
-            }
-        } label: {
-            EntryRow(entry: entry, warning: entry.daysUntilPurge == 1 ? "1 day left" : "\(entry.daysUntilPurge) days left")
-                .entryRowPadding()
-        }
-        .buttonStyle(SwipeRowButtonStyle())
-        .environment(\.rowTaps, taps)
-        .rowSwipeActions(
-            id: entry.persistentModelID,
-            openRow: $swipedOpen,
-            trailingInset: EntriesView.contentInset,
-            actions: [
-                RowSwipeAction(title: "Restore", symbol: "arrow.uturn.backward", tint: Theme.accent) {
-                    restore(entry)
-                },
-                // Leaves the row in place while it asks.
-                RowSwipeAction(title: "Delete", accessibilityTitle: "Delete Permanently", symbol: "trash", tint: Theme.destructive, removesRow: false) {
-                    deleting = entry
-                },
-            ]
-        )
-        .entryListRow()
-        // A list's context menu covers the whole row, so none while its buttons are showing.
-        .contextMenu {
-            if swipedOpen != entry.persistentModelID {
-                Button("Restore", systemImage: "arrow.uturn.backward") {
-                    restore(entry)
-                }
-                Button("Delete Permanently", systemImage: "trash", role: .destructive) {
-                    deleting = entry
-                }
-            }
-        }
-    }
-
-    // Saved in the animation too: that's what takes the row out of the list.
-
-    private func restore(_ entry: Entry) {
-        withAnimation {
-            entry.restore()
-            try? context.save()
-        }
-    }
-
-    private func deletePermanently(_ entry: Entry) {
-        withAnimation {
-            context.delete(entry)
-            try? context.save()
+        // Opens the entry to read (the editor is read-only until it's restored).
+        SelectableEntryRow(
+            row: EntryRow(entry: entry, warning: entry.daysUntilPurge == 1 ? "1 day left" : "\(entry.daysUntilPurge) days left"),
+            kind: .trash,
+            selection: $selection,
+            swipedOpen: $swipedOpen,
+            canSelect: canSelect
+        ) {
+            if router.journalPath.isEmpty { router.journalPath.append(entry) }
         }
     }
 }

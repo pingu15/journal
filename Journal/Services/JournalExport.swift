@@ -23,7 +23,8 @@ enum JournalExport {
         }
     }
 
-    /// Writes the live entries (oldest first, so the file reads like a book) and returns the file.
+    /// Writes the live entries, or those picked on the journal page (oldest first, so the file reads
+    /// like a book), and returns the file.
     static func write(_ format: Format, entries: [Entry], journalName: String) throws -> URL {
         let entries = entries.sorted { $0.createdAt < $1.createdAt }
         let stamp = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())

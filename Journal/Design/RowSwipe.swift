@@ -20,6 +20,7 @@ extension View {
     /// tapping one acts on it — there's no full swipe. Only one row is open at a time (`openRow`); the
     /// list closes it when it scrolls, and a tap on the row should close it rather than act on the row.
     /// `trailingInset`: how far in from the row's trailing edge its content ends, so the buttons do too.
+    /// With no `actions`, the row doesn't open.
     func rowSwipeActions<ID: Hashable>(
         id: ID,
         openRow: Binding<ID?>,
@@ -33,11 +34,17 @@ extension View {
 extension EnvironmentValues {
     /// Whether the row around this is being swiped, or is swiped open.
     @Entry var rowIsSwiped = false
+    /// Whether the row's list is selecting entries: a press doesn't shrink the row, which slides with
+    /// the rest.
+    @Entry var rowIsSelecting = false
+    /// Whether the row is picked while selecting, which keeps it highlighted as a swipe does.
+    @Entry var rowIsSelected = false
 }
 
 /// A row softly highlighted while it's held, and, if it can be swiped, on through a swipe, which
-/// cancels the touch, until it closes again. A tap shrinks it a little and springs it back, like a
-/// button: set `rowTaps` (`tapped`), as a list delivers a quick tap's press and release together,
+/// cancels the touch, until it closes again, and while it's picked in a selection
+/// (`rowIsSelected`). A tap shrinks it a little and springs it back, like a button (not while
+/// selecting): set `rowTaps` (`tapped`), as a list delivers a quick tap's press and release together,
 /// which never shows as a press.
 struct SwipeRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -53,17 +60,20 @@ private struct PressableRow<Label: View>: View {
     let isPressed: Bool
 
     @Environment(\.rowIsSwiped) private var isSwiped
+    @Environment(\.rowIsSelecting) private var isSelecting
+    @Environment(\.rowIsSelected) private var isSelected
     @Environment(\.rowTaps) private var taps
     @State private var showsTap = false
 
     var body: some View {
-        let isHighlighted = isPressed || isSwiped
-        let isShrunk = (isPressed || showsTap) && !isSwiped
+        let isHighlighted = isPressed || isSwiped || isSelected
+        let isShrunk = (isPressed || showsTap) && !isSwiped && !isSelecting
 
         label
             .contentShape(.rect)
             .background {
-                RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
+                // Square while picked, reaching the row's edges like a list's own selection.
+                RoundedRectangle(cornerRadius: isSelected ? 0 : Radius.row, style: .continuous)
                     .fill(Theme.rowHighlight)
                     .opacity(isHighlighted ? 1 : 0)
                     .animation(.easeOut(duration: 0.15), value: isHighlighted)
@@ -105,7 +115,7 @@ private struct RowSwipe<ID: Hashable>: ViewModifier {
     private var lead: CGFloat { trailingInset + Self.gap }
 
     private var openOffset: CGFloat {
-        -(SwipeButtons.width(of: actions.count) + lead)
+        actions.isEmpty ? 0 : -(SwipeButtons.width(of: actions.count) + lead)
     }
 
     func body(content: Content) -> some View {
