@@ -18,6 +18,9 @@ enum WidgetStyle {
     static let hairline = secondaryText.opacity(0.25)
     static let activityFilled = primaryText.opacity(0.8)
     static let activityEmpty = primaryText.opacity(0.08)
+    /// How far photos that fill a side of a widget stay from its edge: enough to keep the widget's
+    /// light rim showing around them.
+    static let photoInset: CGFloat = 4
 
     static let meta = Font.system(.caption2).weight(.semibold)
     static let metaTracking: CGFloat = 1.2
