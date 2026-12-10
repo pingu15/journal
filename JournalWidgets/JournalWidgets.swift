@@ -260,7 +260,7 @@ struct TodayWidget: Widget {
         .configurationDisplayName("Today")
         .description("The day so far, with your photos.")
         .supportedFamilies([.systemMedium])
-        // Its own margins: the text at the usual inset, the collage to the edge.
+        // Its own margins: the text at the usual inset, the collage at iOS's own.
         .contentMarginsDisabled()
     }
 }
@@ -339,6 +339,8 @@ struct TodayProvider: TimelineProvider {
 
 struct TodayView: View {
     let entry: TodayEntry
+    /// iOS's margins for widget content, which the collage keeps from the widget's edge.
+    @Environment(\.widgetContentMargins) private var margins
     /// The collage's share of the widget's width.
     private static let collageShare: CGFloat = 0.61
 
@@ -356,10 +358,13 @@ struct TodayView: View {
                 }
                 .padding(.leading, 20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                // Edge to edge on its three outer sides, square-cornered (the widget's own corners round
-                // its outer two). A little over half the width, so the counts aren't left beside a wide
+                // Inset from the widget's edge as iOS insets widget content, its corners following the
+                // widget's. A little over half the width, so the counts aren't left beside a wide
                 // empty gap.
                 Collage(images: shown.images, emptyText: isYesterday ? "No photos" : "No photos yet")
+                    .clipShape(ContainerRelativeShape())
+                    .padding(.vertical, margins.top)
+                    .padding(.trailing, margins.trailing)
                     .frame(width: proxy.size.width * Self.collageShare, height: proxy.size.height)
             }
         }
