@@ -288,6 +288,7 @@ struct EntriesView: View {
         Color.clear
             .frame(height: 0)
             .id(Self.topID)
+            .background(NoTapToTop())
         .listRowInsets(EdgeInsets(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
@@ -1122,4 +1123,21 @@ private extension EnvironmentValues {
     /// How much less room there is above a list's first section label and its pinned label: a list
     /// right under a solid bar, where the usual room read as a gap.
     @Entry var sectionLabelRaise: CGFloat = 0
+}
+
+/// Turns off iOS's scroll to the top on a tap at the top of the screen, for the list it sits in. The
+/// page's bar is see-through and reaches over the title, so taps on the title set it off.
+private struct NoTapToTop: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { Probe() }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+
+    private final class Probe: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            sequence(first: superview, next: { $0?.superview })
+                .lazy.compactMap { $0 as? UIScrollView }.first?
+                .scrollsToTop = false
+        }
+    }
 }
