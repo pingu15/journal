@@ -855,9 +855,9 @@ private struct SectionLabelContent: View {
             }
             // In line with the row separators.
             .padding(.horizontal, EntriesView.contentInset)
-            // So rows passing under the pinned label don't show beside it. Short of the edge, which
-            // rows stop well before, to leave the scroll bar showing.
-            .background(Theme.background.padding(.trailing, Spacing.s))
+            // So rows passing under the pinned label don't show beside it, even while selecting,
+            // when they slide over to the edge. (The scroll bar starts below it.)
+            .background(Theme.background)
     }
 }
 
@@ -925,6 +925,8 @@ private extension View {
             .scrollDismissesKeyboard(.immediately)
             // Room for the floating tab bar and new-entry button below the last row.
             .contentMargins(.bottom, bottomMargin, for: .scrollContent)
+            // The scroll bar starts below the pinned label, which covers the list edge to edge.
+            .contentMargins(.top, tops.pinnedHeight, for: .scrollIndicators)
             // How far it has scrolled, which places the labels whose rows are off screen.
             .onScrollGeometryChange(for: CGFloat.self, of: \.contentOffset.y) { _, offset in
                 tops.offset = offset
@@ -990,6 +992,8 @@ private final class LabelTops {
     /// The list's top on screen. It moves with the card, whose movement rows don't report, so a
     /// label's place is worked out when it's reported, not from its last place on screen later.
     @ObservationIgnored var listTop: CGFloat = 0
+    /// The pinned label's height, where the scroll bar starts.
+    var pinnedHeight: CGFloat = 0
     /// Each row's last report, with how far the list had scrolled then.
     @ObservationIgnored private var lastReport: [Date: (top: CGFloat, offset: CGFloat)] = [:]
 
@@ -1031,7 +1035,10 @@ private struct PinnedSectionLabel: View {
         }) {
             let nextTop = sections.indices.contains(index + 1) ? labelTops.top(of: sections[index + 1].id) : nil
             SectionLabelContent(text: sections[index].title, isFirst: index == 0, isPinned: true)
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) {
+                    height = $0
+                    labelTops.pinnedHeight = $0
+                }
                 .offset(y: min(0, (nextTop ?? .infinity) - height))
                 // Drags go through to the list beneath.
                 .allowsHitTesting(false)
