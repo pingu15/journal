@@ -356,11 +356,11 @@ struct TodayView: View {
                 }
                 .padding(.leading, 20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                // Nearly to the widget's edge, just inside its light rim, its corners following the
-                // widget's. A little over half the width, so the counts aren't left beside a wide
-                // empty gap.
+                // Nearly to the widget's edge, just inside its light rim. Its right corners follow the
+                // widget's; its left ones are square (the shape reaches past them). A little over half
+                // the width, so the counts aren't left beside a wide empty gap.
                 Collage(images: shown.images, emptyText: isYesterday ? "No photos" : "No photos yet")
-                    .clipShape(ContainerRelativeShape())
+                    .mask { ContainerRelativeShape().padding(.leading, -proxy.size.width) }
                     .padding([.vertical, .trailing], WidgetStyle.photoInset)
                     .frame(width: proxy.size.width * Self.collageShare, height: proxy.size.height)
             }

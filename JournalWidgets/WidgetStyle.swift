@@ -20,7 +20,7 @@ enum WidgetStyle {
     static let activityEmpty = primaryText.opacity(0.08)
     /// How far photos that fill a side of a widget stay from its edge: enough to keep the widget's
     /// light rim showing around them.
-    static let photoInset: CGFloat = 4
+    static let photoInset: CGFloat = 1.5
 
     static let meta = Font.system(.caption2).weight(.semibold)
     static let metaTracking: CGFloat = 1.2
